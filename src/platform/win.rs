@@ -389,7 +389,7 @@ impl Clipboard for ClipboardContext {
 		if let Some(cf_png) = cf_png_format {
 			let png = image.to_png()?;
 			if let Err(e) = set_without_clear(*cf_png, png.get_bytes()) {
-				eprintln!("set png image error, code = {e}");
+				log::warn!("set png image error, code = {e}");
 				// continue set bmp image
 			}
 		}
@@ -466,11 +466,11 @@ impl<T: ClipboardHandler> ClipboardWatcher<T> for ClipboardWatcherContext<T> {
 
 	fn start_watch(&mut self) {
 		if self.running {
-			println!("already start watch!");
+			log::warn!("already start watch!");
 			return;
 		}
 		if self.handlers.is_empty() {
-			println!("no handler, no need to start watch!");
+			log::warn!("no handler, no need to start watch!");
 			return;
 		}
 		self.running = true;
@@ -498,7 +498,7 @@ impl<T: ClipboardHandler> ClipboardWatcher<T> for ClipboardWatcherContext<T> {
 				// Shutdown requested (Shutdown handle dropped).
 				Ok(false) => break,
 				Err(e) => {
-					eprintln!("watch error, code = {e}");
+					log::error!("watch error, code = {e}");
 					break;
 				}
 			}

@@ -21,6 +21,7 @@ name = "image"
 required-features = ["image"]
 
 [dependencies]
+log = "0.4"
 image = { version = "0.25.5", optional = true, default-features = false, features = [
     "png",
     "jpeg",

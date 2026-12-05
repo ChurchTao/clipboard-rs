@@ -74,7 +74,7 @@ mod linux_clipboard {
 					match super::wayland::ClipboardContext::new() {
 						Ok(ctx) => return Ok(Self::Wayland(ctx)),
 						Err(e) => {
-							eprintln!("Wayland clipboard init failed, falling back to X11: {}", e);
+							log::warn!("Wayland clipboard init failed, falling back to X11: {}", e);
 						}
 					}
 				}
@@ -181,7 +181,7 @@ mod linux_clipboard {
 					match super::wayland::ClipboardWatcherContext::new() {
 						Ok(ctx) => return Ok(Self::Wayland(ctx)),
 						Err(e) => {
-							eprintln!("Wayland watcher init failed, falling back to X11: {}", e);
+							log::warn!("Wayland watcher init failed, falling back to X11: {}", e);
 						}
 					}
 				}
@@ -198,7 +198,7 @@ mod linux_clipboard {
 					match super::wayland::ClipboardWatcherContext::new_with_interval(interval) {
 						Ok(ctx) => return Ok(Self::Wayland(ctx)),
 						Err(e) => {
-							eprintln!("Wayland watcher init failed, falling back to X11: {}", e);
+							log::warn!("Wayland watcher init failed, falling back to X11: {}", e);
 						}
 					}
 				}
