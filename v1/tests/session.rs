@@ -1,5 +1,9 @@
 //! Run on an isolated desktop: cargo test --test session -- --include-ignored --test-threads=1
-#![cfg(any(windows, all(target_os = "linux", feature = "x11")))]
+#![cfg(any(
+	windows,
+	target_os = "macos",
+	all(target_os = "linux", any(feature = "x11", feature = "wayland"))
+))]
 use clipboard_rs::{blocking, Clipboard, ClipboardError, Format, Item, Options, Value};
 use futures_lite::{
 	future::{block_on, poll_once},
@@ -86,10 +90,13 @@ fn native_session_contract() {
 		.with(Value::Png(PNG.to_vec()))
 		.with(Value::Native(native, payload()));
 	writer.write(item).unwrap();
-	assert!(matches!(
-		writer.write_items(vec![Item::new().text("1"), Item::new().text("2")]),
-		Err(ClipboardError::Unsupported(_))
-	));
+	if !writer.capabilities().multiple_items() {
+		assert!(matches!(
+			writer.write_items(vec![Item::new().text("1"), Item::new().text("2")]),
+			Err(ClipboardError::Unsupported(_))
+		));
+	}
+
 	let status = Command::new(std::env::current_exe().unwrap())
 		.args(["--exact", "read_from_another_process", "--nocapture"])
 		.env("CLIPBOARD_RS_TEST_READER", "1")
@@ -178,7 +185,7 @@ fn primary_owner_lifetime() {
 	}
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "x11"))]
 #[test]
 #[ignore = "requires an isolated X server and xclip"]
 fn interoperates_with_xclip_in_both_directions() {
@@ -216,7 +223,7 @@ fn interoperates_with_xclip_in_both_directions() {
 	owner.clear().unwrap();
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "x11"))]
 #[test]
 #[ignore = "requires an isolated X server"]
 fn dropping_pending_read_releases_the_session_worker() {
@@ -283,4 +290,155 @@ fn dropping_pending_read_releases_the_session_worker() {
 		start.elapsed() < Duration::from_secs(2),
 		"next operation waited for the abandoned read deadline"
 	);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires a dedicated pasteboard"]
+fn macos_preserves_item_order_and_storage_after_close() {
+	use clipboard_rs::{Backend, Consistency, WatchSupport};
+	let reader = Options::new()
+		.backend(Backend::MacOs)
+		.open_blocking()
+		.unwrap();
+	assert!(reader.capabilities().multiple_items());
+	assert_eq!(reader.capabilities().watch(), WatchSupport::Polling);
+	{
+		let writer = blocking::Clipboard::open().unwrap();
+		writer
+			.write_items(vec![
+				Item::new().text(TEXT),
+				Item::new().html_fragment(HTML),
+			])
+			.unwrap();
+	}
+	let offer = reader.inspect().unwrap();
+	assert_eq!(offer.items().len(), 2);
+	assert_eq!(offer.consistency(), Consistency::Checked);
+	assert_eq!(
+		reader
+			.read_preferred(&[Format::HtmlFragment, Format::Text])
+			.unwrap(),
+		Some(Value::Text(TEXT.into()))
+	);
+	let formats = [Format::HtmlFragment, Format::Text];
+	let values = |i| {
+		reader
+			.read_item(&offer, i, &formats)
+			.unwrap()
+			.into_iter()
+			.map(|s| s.value.unwrap())
+			.collect::<Vec<_>>()
+	};
+	assert_eq!(values(0), vec![None, Some(Value::Text(TEXT.into()))]);
+	assert_eq!(
+		values(1),
+		vec![Some(Value::HtmlFragment(HTML.into())), None]
+	);
+	let foreign = reader.named_format("public.html").unwrap();
+	let conflicting = Item::new()
+		.html_fragment(HTML)
+		.with(Value::Native(foreign, vec![1]));
+	assert!(matches!(
+		reader.write_items(vec![Item::new().text("new"), conflicting]),
+		Err(ClipboardError::InvalidInput(_))
+	));
+	assert_eq!(reader.inspect().unwrap().items().len(), 2);
+}
+
+#[cfg(all(target_os = "linux", feature = "wayland"))]
+#[test]
+#[ignore = "requires a Wayland compositor with seat0 and seat1"]
+fn wayland_seats_are_independent() {
+	use clipboard_rs::{Backend, Selection, WatchSupport};
+	let open = |name| {
+		Options::new()
+			.backend(Backend::Wayland)
+			.seat(name)
+			.open_blocking()
+	};
+	let a = open("seat0").unwrap();
+	let b = open("seat1").unwrap();
+	assert_eq!(a.capabilities().backend(), Backend::Wayland);
+	assert_eq!(a.capabilities().watch(), WatchSupport::Events);
+	assert!(matches!(
+		open("clipboard-rs-missing"),
+		Err(ClipboardError::Unavailable(_))
+	));
+	a.write_text("seat zero").unwrap();
+	b.write_text("seat one").unwrap();
+	let quiet = block_on(
+		Options::new()
+			.backend(Backend::Wayland)
+			.seat("seat1")
+			.open(),
+	)
+	.unwrap();
+	let mut events = block_on(quiet.subscribe()).unwrap();
+	a.clear().unwrap();
+	assert_eq!(a.read_text().unwrap(), None);
+	assert_eq!(b.read_text().unwrap().as_deref(), Some("seat one"));
+	assert!(block_on(poll_once(events.next())).is_none());
+	let primary = Options::new()
+		.backend(Backend::Wayland)
+		.selection(Selection::Primary)
+		.seat("seat1")
+		.open_blocking()
+		.unwrap();
+	primary.write_text("primary").unwrap();
+	let output = Command::new("wl-paste")
+		.args(["--seat", "seat1", "-n", "-t", "text/plain;charset=utf-8"])
+		.output()
+		.unwrap();
+	assert!(output.status.success());
+	assert_eq!(output.stdout, b"seat one");
+	block_on(quiet.write_text("seat one changed")).unwrap();
+	assert!(block_on(events.next()).unwrap().is_ok());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires a dedicated pasteboard"]
+fn interoperates_with_macos_text_tools() {
+	use std::{io::Write, process::Stdio};
+	let clip = blocking::Clipboard::open().unwrap();
+	clip.write_text("clipboard-rs to pbpaste").unwrap();
+	let out = Command::new("pbpaste").output().unwrap();
+	assert!(out.status.success());
+	assert_eq!(out.stdout, b"clipboard-rs to pbpaste");
+	let mut copy = Command::new("pbcopy")
+		.stdin(Stdio::piped())
+		.spawn()
+		.unwrap();
+	copy.stdin
+		.take()
+		.unwrap()
+		.write_all(b"pbcopy to clipboard-rs")
+		.unwrap();
+	assert!(copy.wait().unwrap().success());
+	assert_eq!(
+		clip.read_text().unwrap().as_deref(),
+		Some("pbcopy to clipboard-rs")
+	);
+}
+
+#[cfg(all(target_os = "linux", feature = "wayland"))]
+#[test]
+fn explicit_wayland_rejects_missing_compositor() {
+	const CHILD: &str = "CLIPBOARD_RS_TEST_MISSING_WAYLAND";
+	if std::env::var_os(CHILD).is_some() {
+		let result = Options::new()
+			.backend(clipboard_rs::Backend::Wayland)
+			.open_blocking();
+		assert!(matches!(result, Err(ClipboardError::Unavailable(_))));
+		return;
+	}
+	assert!(Command::new(std::env::current_exe().unwrap())
+		.args(["--exact", "explicit_wayland_rejects_missing_compositor"])
+		.env(CHILD, "1")
+		.env_remove("WAYLAND_SOCKET")
+		.env("WAYLAND_DISPLAY", "/dev/null/clipboard-rs-missing")
+		.status()
+		.unwrap()
+		.success());
 }

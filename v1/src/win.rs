@@ -154,12 +154,12 @@ fn html_fragment(bytes: &[u8]) -> Result<Vec<u8>> {
 	Ok(bytes.get(start..end).ok_or_else(bad)?.to_vec())
 }
 impl Driver for Windows {
-	fn revision(&self) -> Result<u64> {
+	fn revision(&self, _: &Request<'_>) -> Result<u64> {
 		Ok(raw::seq_num().map_or(0, |n| n.get().into()))
 	}
-	fn targets(&self, r: &Request<'_>) -> Result<Vec<Target>> {
+	fn targets(&self, r: &Request<'_>) -> Result<Vec<Vec<Target>>> {
 		let _guard = self.lock(r)?;
-		Ok(raw::EnumFormats::new()
+		let targets: Vec<_> = raw::EnumFormats::new()
 			.map(|id| {
 				let portable = if id == formats::CF_UNICODETEXT {
 					Some(Format::Text)
@@ -178,10 +178,16 @@ impl Driver for Windows {
 					portable,
 				}
 			})
-			.collect())
+			.collect();
+		Ok(if targets.is_empty() {
+			vec![]
+		} else {
+			vec![targets]
+		})
 	}
 	fn read(
 		&self,
+		_: usize,
 		t: &Target,
 		f: &Format,
 		limit: usize,
@@ -234,7 +240,8 @@ impl Driver for Windows {
 			_ => Ok(Some(bytes)),
 		}
 	}
-	fn replace(&mut self, values: Vec<Payload>, r: &Request<'_>) -> Result<()> {
+	fn replace(&mut self, mut items: Vec<Vec<Payload>>, r: &Request<'_>) -> Result<()> {
+		let values = items.pop().unwrap_or_default();
 		let mut wire: Vec<(u32, Vec<u8>, Vec<Format>)> = Vec::new();
 		for p in values {
 			let id = self.id(&p.format)?;

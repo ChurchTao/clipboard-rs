@@ -466,7 +466,7 @@ fn run_owner(
 	}
 }
 impl Driver for X11 {
-	fn revision(&self) -> Result<u64> {
+	fn revision(&self, _: &Request<'_>) -> Result<u64> {
 		Ok(self
 			.reader
 			.get_selection_owner(self.selection)
@@ -476,8 +476,8 @@ impl Driver for X11 {
 			.owner
 			.into())
 	}
-	fn targets(&self, r: &Request<'_>) -> Result<Vec<Target>> {
-		if self.revision()? == 0 {
+	fn targets(&self, r: &Request<'_>) -> Result<Vec<Vec<Target>>> {
+		if self.revision(r)? == 0 {
 			return Ok(vec![]);
 		}
 		let Some(list) = self.receive(self.atoms.TARGETS, 1 << 20, r)? else {
@@ -509,10 +509,15 @@ impl Driver for X11 {
 			};
 			result.push(Target { id, name, portable });
 		}
-		Ok(result)
+		Ok(if result.is_empty() {
+			vec![]
+		} else {
+			vec![result]
+		})
 	}
 	fn read(
 		&self,
+		_: usize,
 		t: &Target,
 		_: &Format,
 		limit: usize,
@@ -520,7 +525,8 @@ impl Driver for X11 {
 	) -> Result<Option<Vec<u8>>> {
 		self.receive(t.id, limit, r)
 	}
-	fn replace(&mut self, values: Vec<Payload>, r: &Request<'_>) -> Result<()> {
+	fn replace(&mut self, mut items: Vec<Vec<Payload>>, r: &Request<'_>) -> Result<()> {
+		let values = items.pop().unwrap_or_default();
 		let mut data = Contents::new();
 		for payload in values {
 			let atom = self.atom(&payload.format)?;

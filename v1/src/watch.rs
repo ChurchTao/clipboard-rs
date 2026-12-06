@@ -92,6 +92,7 @@ impl Publisher {
 	pub fn notify(&self) {
 		self.publish(None)
 	}
+	#[cfg_attr(target_os = "macos", allow(dead_code))]
 	pub fn failed(&self, e: ClipboardError) {
 		self.publish(Some(e))
 	}
@@ -139,20 +140,31 @@ impl Hub {
 		start: impl FnOnce(Publisher) -> Result<MonitorGuard>,
 	) -> Result<Subscription> {
 		let mut r = self.0.lock().unwrap();
-		if r.monitor.is_none() {
+		let needs_monitor = r.monitor.is_none();
+		if needs_monitor {
 			r.generation = r.generation.wrapping_add(1);
-			let publisher = Publisher {
-				hub: Arc::downgrade(&self.0),
-				generation: r.generation,
-			};
-			r.monitor = Some(start(publisher)?);
 		}
+		let generation = r.generation;
 		let listener = Arc::new(Listener {
 			hub: Arc::downgrade(&self.0),
 			slot: Mutex::default(),
 		});
 		r.listeners.push(Arc::downgrade(&listener));
-		Ok(Subscription(CancelHandle(listener)))
+		let subscription = Subscription(CancelHandle(listener));
+		drop(r);
+		if needs_monitor {
+			// The session worker serializes subscribe calls. A native monitor can
+			// deliver events (including failure) before registration returns.
+			let guard = start(Publisher {
+				hub: Arc::downgrade(&self.0),
+				generation,
+			})?;
+			let mut r = self.0.lock().unwrap();
+			if !r.listeners.is_empty() {
+				r.monitor = Some(guard);
+			}
+		}
+		Ok(subscription)
 	}
 }
 impl Drop for Hub {

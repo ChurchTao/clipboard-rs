@@ -8,7 +8,8 @@ repository = "https://github.com/ChurchTao/clipboard-rs"
 publish = false
 
 [features]
-default = ["x11"]
+default = ["x11", "wayland"]
+wayland = ["dep:wayland-client", "dep:wayland-protocols", "dep:wayland-protocols-wlr", "dep:rustix"]
 x11 = ["dep:x11rb", "dep:rustix"]
 
 [dependencies]
@@ -19,9 +20,17 @@ futures-timer = "3"
 thiserror = "2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+wayland-client = { version = "0.31", optional = true }
+wayland-protocols = { version = "0.32", features = ["client","staging"], optional = true }
+wayland-protocols-wlr = { version = "0.3", features = ["client"], optional = true }
 x11rb = { version = "0.13", optional = true, features = ["xfixes"] }
-rustix = { version = "1", optional = true, features = ["event"] }
+rustix = { version = "1", optional = true, features = ["event","fs"] }
 
 [target.'cfg(windows)'.dependencies]
 clipboard-win = { version = "5.4", features = ["monitor", "std"] }
 windows-win = "3"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString", "NSData", "NSEnumerator"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard", "NSPasteboardItem"] }

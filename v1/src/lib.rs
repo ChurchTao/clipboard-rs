@@ -2,7 +2,11 @@
 // On platforms whose RFC backend has not landed yet the public types remain
 // usable and open returns Unsupported.
 #![cfg_attr(
-	not(any(windows, all(target_os = "linux", feature = "x11"))),
+	not(any(
+		windows,
+		target_os = "macos",
+		all(target_os = "linux", any(feature = "x11", feature = "wayland"))
+	)),
 	allow(dead_code)
 )]
 #[cfg(target_os = "android")]
@@ -13,6 +17,10 @@ mod watch;
 pub use types::*;
 pub use watch::{CancelHandle, Change, Subscription};
 
+#[cfg(target_os = "macos")]
+mod mac;
+#[cfg(all(target_os = "linux", feature = "wayland"))]
+mod wayland;
 #[cfg(windows)]
 mod win;
 #[cfg(all(target_os = "linux", feature = "x11"))]
@@ -50,16 +58,17 @@ struct Payload {
 	bytes: Vec<u8>,
 }
 trait Driver {
-	fn revision(&self) -> Result<u64>;
-	fn targets(&self, req: &Request<'_>) -> Result<Vec<Target>>;
+	fn revision(&self, _: &Request<'_>) -> Result<u64>;
+	fn targets(&self, req: &Request<'_>) -> Result<Vec<Vec<Target>>>;
 	fn read(
 		&self,
+		index: usize,
 		target: &Target,
 		format: &Format,
 		limit: usize,
 		req: &Request<'_>,
 	) -> Result<Option<Vec<u8>>>;
-	fn replace(&mut self, values: Vec<Payload>, req: &Request<'_>) -> Result<()>;
+	fn replace(&mut self, items: Vec<Vec<Payload>>, req: &Request<'_>) -> Result<()>;
 	fn monitor(&self, publisher: Publisher) -> Result<MonitorGuard>;
 }
 struct Worker {
@@ -70,31 +79,40 @@ struct Worker {
 }
 impl Worker {
 	fn inspect(&self, r: &Request<'_>) -> Result<Offer> {
-		let revision = self.driver.revision()?;
-		let targets = self.driver.targets(r)?;
-		self.check_revision(revision)?;
-		let mut formats = Vec::new();
-		for t in &targets {
-			if let Some(f) = &t.portable {
-				if !formats.contains(f) {
-					formats.push(f.clone())
+		let revision = self.driver.revision(r)?;
+		let groups = self.driver.targets(r)?;
+		self.check_revision(revision, r)?;
+		let items = groups
+			.into_iter()
+			.enumerate()
+			.map(|(index, targets)| {
+				let mut formats = Vec::new();
+				for t in &targets {
+					if let Some(f) = &t.portable {
+						if !formats.contains(f) {
+							formats.push(f.clone())
+						}
+					}
+					formats.push(Format::Native(NativeFormat {
+						session: self.caps.session,
+						name: t.name.clone(),
+						id: matches!(self.caps.backend, Backend::X11 | Backend::Windows)
+							.then_some(t.id),
+					}));
 				}
-			}
-			formats.push(Format::Native(NativeFormat {
-				session: self.caps.session,
-				name: t.name.clone(),
-				id: Some(t.id),
-			}));
-		}
-		let items = if formats.is_empty() {
-			vec![]
-		} else {
-			vec![ItemInfo { formats, targets }]
-		};
+				ItemInfo {
+					index,
+					formats,
+					targets,
+				}
+			})
+			.collect::<Vec<_>>();
 		Ok(Offer {
 			session: self.caps.session,
 			revision,
-			consistency: if self.caps.backend == Backend::Windows && revision != 0 {
+			consistency: if matches!(self.caps.backend, Backend::MacOs | Backend::Wayland)
+				|| (self.caps.backend == Backend::Windows && revision != 0)
+			{
 				Consistency::Checked
 			} else {
 				Consistency::BestEffort
@@ -102,8 +120,8 @@ impl Worker {
 			items: items.into(),
 		})
 	}
-	fn check_revision(&self, expected: u64) -> Result<()> {
-		if self.driver.revision()? != expected {
+	fn check_revision(&self, expected: u64, r: &Request<'_>) -> Result<()> {
+		if self.driver.revision(r)? != expected {
 			return Err(ClipboardError::Changed("offer was replaced".into()));
 		}
 		Ok(())
@@ -138,7 +156,7 @@ impl Worker {
 		let Some(t) = item.target(f) else {
 			return Ok(None);
 		};
-		let Some(bytes) = self.driver.read(t, f, *budget, r)? else {
+		let Some(bytes) = self.driver.read(item.index, t, f, *budget, r)? else {
 			return Ok(None);
 		};
 		*budget = budget.checked_sub(bytes.len()).ok_or_else(too_large)?;
@@ -154,13 +172,13 @@ impl Worker {
 		if let Some(item) = offer.first_matching(formats) {
 			for format in formats {
 				let value = self.read_one(item, format, &mut budget, r);
-				self.check_revision(offer.revision)?;
+				self.check_revision(offer.revision, r)?;
 				if let Some(value) = value? {
 					return Ok(Some(value));
 				}
 			}
 		}
-		self.check_revision(offer.revision)?;
+		self.check_revision(offer.revision, r)?;
 		Ok(None)
 	}
 	fn read_item(
@@ -178,7 +196,7 @@ impl Worker {
 			.get(index)
 			.ok_or_else(|| ClipboardError::InvalidInput("invalid item index".into()))?;
 		self.validate_request(formats)?;
-		self.check_revision(offer.revision)?;
+		self.check_revision(offer.revision, r)?;
 		let mut slots = Vec::new();
 		let mut budget = self.limit;
 		for f in formats {
@@ -192,23 +210,27 @@ impl Worker {
 				value,
 			});
 		}
-		self.check_revision(offer.revision)?;
+		self.check_revision(offer.revision, r)?;
 		Ok(slots)
 	}
-	fn write(&mut self, item: Item, r: &Request<'_>) -> Result<()> {
-		if item.0.is_empty() {
-			return Err(ClipboardError::InvalidInput("empty clipboard item".into()));
-		}
-		let mut values = Vec::new();
+	fn write(&mut self, items: Vec<Item>, r: &Request<'_>) -> Result<()> {
+		let mut groups = Vec::with_capacity(items.len());
 		let mut budget = self.limit;
-		for value in item.0 {
-			let format = value.format();
-			self.validate_format(&format)?;
-			let bytes = value.into_bytes();
-			budget = budget.checked_sub(bytes.len()).ok_or_else(too_large)?;
-			values.push(Payload { format, bytes });
+		for item in items {
+			if item.0.is_empty() {
+				return Err(ClipboardError::InvalidInput("empty clipboard item".into()));
+			}
+			let mut values = Vec::new();
+			for value in item.0 {
+				let format = value.format();
+				self.validate_format(&format)?;
+				let bytes = value.into_bytes();
+				budget = budget.checked_sub(bytes.len()).ok_or_else(too_large)?;
+				values.push(Payload { format, bytes });
+			}
+			groups.push(values);
 		}
-		self.driver.replace(values, r)
+		self.driver.replace(groups, r)
 	}
 }
 
@@ -219,7 +241,7 @@ struct Session {
 	timeout: std::time::Duration,
 }
 #[derive(Clone)]
-/// Cloneable handle to one clipboard session. Keep a handle alive to serve X11 selections.
+/// Cloneable handle to one clipboard session. Keep a handle alive to serve X11 and Wayland selections.
 pub struct Clipboard(Arc<Session>);
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -234,7 +256,7 @@ impl Options {
 				"invalid timeout, interval, or byte budget".into(),
 			));
 		}
-		if self.seat.is_some() {
+		if self.seat.is_some() && !matches!(self.backend, Backend::Wayland | Backend::Auto) {
 			return Err(ClipboardError::Unsupported(
 				"seat selection requires Wayland".into(),
 			));
@@ -287,14 +309,48 @@ fn connect(options: Options, id: u64) -> Result<Worker> {
 }
 
 type OpenedDriver = (Box<dyn Driver>, Backend, WatchSupport);
+#[cfg(all(target_os = "linux", feature = "x11"))]
+fn open_x11(options: &Options) -> Result<OpenedDriver> {
+	let driver = x11::X11::open(options)?;
+	let watch = driver.watch_support();
+	Ok((Box::new(driver), Backend::X11, watch))
+}
 fn open_driver(options: &Options) -> Result<OpenedDriver> {
-	match options.backend {
-		#[cfg(all(target_os = "linux", feature = "x11"))]
-		Backend::X11 | Backend::Auto => {
-			let d = x11::X11::open(options)?;
-			let watch = d.watch_support();
-			Ok((Box::new(d), Backend::X11, watch))
+	#[cfg(all(target_os = "linux", feature = "wayland"))]
+	if options.backend == Backend::Wayland
+		|| (options.backend == Backend::Auto
+			&& (!cfg!(feature = "x11")
+				|| options.seat.is_some()
+				|| std::env::var_os("WAYLAND_DISPLAY").is_some()
+				|| std::env::var_os("WAYLAND_SOCKET").is_some()))
+	{
+		match wayland::Wayland::open(options) {
+			Ok(driver) => return Ok((Box::new(driver), Backend::Wayland, WatchSupport::Events)),
+			#[cfg(feature = "x11")]
+			Err(e @ (ClipboardError::Unsupported(_) | ClipboardError::Unavailable(_)))
+				if options.backend == Backend::Auto && options.seat.is_none() =>
+			{
+				return open_x11(options).map_err(|x| {
+					ClipboardError::Unavailable(format!("Wayland: {e}; X11: {x}").as_str().into())
+				});
+			}
+			Err(e) => return Err(e),
 		}
+	}
+	if options.seat.is_some() {
+		return Err(ClipboardError::Unsupported(
+			"seat selection requires Wayland".into(),
+		));
+	}
+	match options.backend {
+		#[cfg(target_os = "macos")]
+		Backend::MacOs | Backend::Auto if options.selection == Selection::Clipboard => Ok((
+			Box::new(mac::Mac::open(options)),
+			Backend::MacOs,
+			WatchSupport::Polling,
+		)),
+		#[cfg(all(target_os = "linux", feature = "x11"))]
+		Backend::X11 | Backend::Auto => open_x11(options),
 		#[cfg(windows)]
 		Backend::Windows | Backend::Auto if options.selection == Selection::Clipboard => Ok((
 			Box::new(win::Windows::open()?),
@@ -355,6 +411,7 @@ impl Clipboard {
 	pub fn named_format(&self, name: &str) -> Result<NativeFormat> {
 		let too_long = match self.capabilities().backend() {
 			Backend::Windows => name.encode_utf16().count() > 255,
+			Backend::Wayland => name.len() > 4083,
 			_ => name.len() > u16::MAX as usize,
 		};
 		if name.is_empty() || name.contains('\0') || too_long {
@@ -401,19 +458,19 @@ impl Clipboard {
 		self.write(Item::new().text(s)).await
 	}
 	pub async fn write(&self, item: Item) -> Result<()> {
-		self.run(move |w, r| w.write(item, r)).await
+		self.write_items(vec![item]).await
 	}
 	/// Replace all items. Backends with a single logical item reject multiple items before clearing.
-	pub async fn write_items(&self, mut items: Vec<Item>) -> Result<()> {
+	pub async fn write_items(&self, items: Vec<Item>) -> Result<()> {
 		if items.is_empty() {
 			return Err(ClipboardError::InvalidInput("empty item list".into()));
 		}
-		if items.len() > 1 {
+		if items.len() > 1 && !self.capabilities().multiple_items() {
 			return Err(ClipboardError::Unsupported(
 				"backend only represents one item".into(),
 			));
 		}
-		self.write(items.pop().unwrap()).await
+		self.run(move |w, r| w.write(items, r)).await
 	}
 	pub async fn clear(&self) -> Result<()> {
 		self.run(|w, r| w.driver.replace(vec![], r)).await

@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     defaults:
@@ -29,6 +29,20 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb xauth xclip
-          xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" cargo test -- --include-ignored --test-threads=1
-      - if: runner.os == 'Windows'
+          xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" cargo test --no-default-features --features x11 -- --include-ignored --test-threads=1
+      - if: runner.os != 'Linux'
         run: cargo test -- --include-ignored --test-threads=1
+
+  wayland:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: v1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: stable
+      - run: sudo apt-get update && sudo apt-get install -y sway wl-clipboard
+      - run: tests/with-sway.sh cargo test --no-default-features --features wayland -- --include-ignored --test-threads=1

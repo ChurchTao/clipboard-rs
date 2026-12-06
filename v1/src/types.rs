@@ -205,6 +205,7 @@ pub(crate) struct Target {
 }
 #[derive(Clone, Debug)]
 pub struct ItemInfo {
+	pub(crate) index: usize,
 	pub(crate) formats: Vec<Format>,
 	pub(crate) targets: Vec<Target>,
 }
@@ -303,7 +304,7 @@ impl Capabilities {
 		self.watch
 	}
 	pub fn multiple_items(&self) -> bool {
-		false
+		self.backend == Backend::MacOs
 	}
 	pub fn can_read(&self, f: &Format) -> bool {
 		match f {
@@ -331,6 +332,7 @@ mod tests {
 	fn preference_respects_item_order() {
 		fn item(id: u32, format: Format) -> ItemInfo {
 			ItemInfo {
+				index: 0,
 				formats: vec![format.clone()],
 				targets: vec![Target {
 					id,
