@@ -1,8 +1,5 @@
 use crate::{too_large, Backend, ClipboardError, Format, Result, Target};
-use image::{
-	codecs::bmp::BmpDecoder, DynamicImage, ImageDecoder, ImageError, ImageFormat, ImageReader,
-	Limits, RgbaImage,
-};
+use image::{DynamicImage, ImageDecoder, ImageError, ImageFormat, ImageReader, Limits, RgbaImage};
 use std::io::Cursor;
 
 fn error(e: ImageError) -> ClipboardError {
@@ -75,14 +72,9 @@ pub(super) fn decode(
 ) -> Result<RgbaImage> {
 	let mut limits = Limits::default();
 	limits.max_alloc = Some(wire_limit(budget) as u64);
+	let dib = backend == Backend::Windows && target.portable == Some(Format::Rgba8);
+	let bytes = if dib { bmp_file(bytes)? } else { bytes };
 	let cursor = Cursor::new(bytes);
-	if backend == Backend::Windows && target.portable == Some(Format::Rgba8) {
-		return convert(
-			BmpDecoder::new_without_file_header(cursor).map_err(error)?,
-			budget,
-			limits,
-		);
-	}
 	let format = if target.portable == Some(Format::Png) {
 		ImageFormat::Png
 	} else if matches!(backend, Backend::MacOs | Backend::Ios) {
@@ -94,6 +86,57 @@ pub(super) fn decode(
 	reader.limits(limits.clone());
 	convert(reader.into_decoder().map_err(error)?, budget, limits)
 }
+// A packed DIB has no BITMAPFILEHEADER. V4/V5 store masks inside the
+// header, while BITMAPINFOHEADER stores BI_BITFIELDS masks after it.
+fn bmp_file(mut dib: Vec<u8>) -> Result<Vec<u8>> {
+	let bad = || ClipboardError::InvalidData("invalid packed DIB layout".into());
+	let field = |at: usize| {
+		dib.get(at..at + 4)
+			.map(|s| u32::from_le_bytes(s.try_into().unwrap()))
+			.ok_or_else(bad)
+	};
+	let header = field(0)? as usize;
+	let (depth_at, palette_entry, colors, masks) = match header {
+		12 => (10, 3, 0, 0),
+		40 | 52 | 56 | 108 | 124 => {
+			let masks = match (header, field(16)?) {
+				(40, 3) => 12,
+				(40, 6) => 16,
+				_ => 0,
+			};
+			(14, 4, field(32)? as usize, masks)
+		}
+		_ => return Err(bad()),
+	};
+	let depth = u16::from_le_bytes(
+		dib.get(depth_at..depth_at + 2)
+			.ok_or_else(bad)?
+			.try_into()
+			.unwrap(),
+	);
+	let colors = if colors == 0 && depth <= 8 {
+		1usize << depth
+	} else {
+		colors
+	};
+	let offset = (header + masks)
+		.checked_add(colors.checked_mul(palette_entry).ok_or_else(bad)?)
+		.ok_or_else(bad)?;
+	if offset > dib.len() {
+		return Err(bad());
+	}
+	let size = u32::try_from(dib.len())
+		.ok()
+		.and_then(|n| n.checked_add(14))
+		.ok_or_else(too_large)?;
+	dib.resize(size as usize, 0);
+	dib.copy_within(..size as usize - 14, 14);
+	dib[..14].fill(0);
+	dib[..2].copy_from_slice(b"BM");
+	dib[2..6].copy_from_slice(&size.to_le_bytes());
+	dib[10..14].copy_from_slice(&(offset as u32 + 14).to_le_bytes());
+	Ok(dib)
+}
 fn convert(mut decoder: impl ImageDecoder, budget: usize, limits: Limits) -> Result<RgbaImage> {
 	let (w, h) = decoder.dimensions();
 	if u64::from(w) * u64::from(h) > (budget / 4) as u64 {
@@ -103,4 +146,21 @@ fn convert(mut decoder: impl ImageDecoder, budget: usize, limits: Limits) -> Res
 	Ok(DynamicImage::from_decoder(decoder)
 		.map_err(error)?
 		.into_rgba8())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	#[test]
+	fn v5_masks_are_in_the_header() {
+		let img = RgbaImage::from_raw(1, 1, vec![1, 2, 3, 4]).unwrap();
+		let bytes = encode(&img, Backend::Windows, 4).unwrap();
+		assert_eq!(&bytes[124..], &[3, 2, 1, 4]);
+		let target = Target {
+			id: 17,
+			name: "CF_DIBV5".into(),
+			portable: Some(Format::Rgba8),
+		};
+		assert_eq!(decode(bytes, &target, Backend::Windows, 4).unwrap(), img);
+	}
 }
