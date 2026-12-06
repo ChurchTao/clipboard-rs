@@ -7,6 +7,8 @@
 clipboard-rs = { path = "../clipboard-rs/v1" }
 ```
 
+0.3.x 根包声明的 Rust 1.67 最低版本不适用于此 alpha。当前 CI 使用 stable，项目尚未给 1.0 固定最低 Rust 版本。
+
 Linux 默认编入 X11 和 Wayland。仅部署 X11 时可设 `default-features = false, features = ["x11"]`。原来依赖默认图片处理的应用若要操作像素，请显式加入 `image` feature。PNG 原字节读写可使用默认配置。支持的平台是 Windows、macOS、Linux 桌面的 X11 和 Wayland，以及 iOS。
 
 ## 先换句柄，再换返回值

@@ -641,6 +641,12 @@ mod contract_tests {
 		shared::<Clipboard>();
 		shared::<blocking::Clipboard>();
 		shared::<CancelHandle>();
+		fn stream<T: Send + Unpin + futures_lite::Stream<Item = Result<Change>>>() {}
+		fn iterator<T: Send + Iterator<Item = Result<Change>>>() {}
+		fn error<T: std::error::Error + Send + Sync + 'static>() {}
+		stream::<Subscription>();
+		iterator::<blocking::Subscription>();
+		error::<ClipboardError>();
 		fn operations(cb: &Clipboard, offer: &Offer) {
 			send(Clipboard::open());
 			send(cb.read_item(offer, 0, &[Format::Text]));

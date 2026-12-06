@@ -689,10 +689,84 @@ fn invalid_html_isolated_to_its_slot_and_batches_preflight() {
 }
 
 #[test]
+#[cfg(windows)]
+#[ignore = "requires a dedicated Win32 clipboard"]
+fn windows_contention_preserves_data_and_releases_the_lock() {
+	let owner = blocking::Clipboard::open().unwrap();
+	owner.write_text("system owned").unwrap();
+	drop(owner);
+	let reader = Options::new()
+		.timeout(Duration::from_millis(500))
+		.open_blocking()
+		.unwrap();
+	let lock = clipboard_win::Clipboard::new_attempts(10).unwrap();
+	match reader.write_text("contended") {
+		Err(ClipboardError::Busy(context)) => {
+			assert_eq!(context.backend(), Some(clipboard_rs::Backend::Windows));
+			assert_eq!(context.native_code(), Some(5));
+			assert!(std::error::Error::source(&context).is_some());
+		}
+		Err(ClipboardError::Timeout(_)) => {}
+		other => panic!("expected busy clipboard or deadline, got {other:?}"),
+	}
+	drop(lock);
+	assert_eq!(reader.read_text().unwrap().as_deref(), Some("system owned"));
+	reader.write_text("next write").unwrap();
+}
+
+#[test]
 #[cfg(all(target_os = "linux", feature = "wayland", feature = "x11"))]
 #[ignore = "run with Xvfb and an unavailable WAYLAND_DISPLAY"]
 fn auto_falls_back_without_a_named_seat() {
 	use clipboard_rs::Backend;
+	use std::os::unix::fs::PermissionsExt;
+	const CASE: &str = "CLIPBOARD_RS_TEST_AUTO_CASE";
+	match std::env::var(CASE).as_deref() {
+		Ok("denied") => {
+			let Err(ClipboardError::PermissionDenied(e)) = Options::new().open_blocking() else {
+				panic!("explicit Wayland permission denial should terminate Auto selection");
+			};
+			assert_eq!(e.backend(), Some(Backend::Wayland));
+			return;
+		}
+		Ok("both-missing") => {
+			let Err(ClipboardError::Unavailable(e)) = Options::new().open_blocking() else {
+				panic!("expected candidate failures");
+			};
+			let reason = e.to_string();
+			assert!(
+				reason.contains("Wayland") && reason.contains("X11"),
+				"{reason}"
+			);
+			return;
+		}
+		_ => {}
+	}
+	let child = |case: &str| {
+		let mut cmd = Command::new(std::env::current_exe().unwrap());
+		cmd.args([
+			"--exact",
+			"--ignored",
+			"auto_falls_back_without_a_named_seat",
+		])
+		.env_remove("WAYLAND_SOCKET")
+		.env(CASE, case);
+		cmd
+	};
+	let dir = std::env::temp_dir().join(format!("clipboard-denied-{}", std::process::id()));
+	std::fs::create_dir(&dir).unwrap();
+	std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+	let denied = child("denied")
+		.env("WAYLAND_DISPLAY", dir.join("wayland"))
+		.status();
+	std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+	std::fs::remove_dir(&dir).unwrap();
+	assert!(denied.unwrap().success());
+	assert!(child("both-missing")
+		.env("DISPLAY", "invalid-display-name")
+		.status()
+		.unwrap()
+		.success());
 	let options = Options::new();
 	assert_eq!(
 		options
