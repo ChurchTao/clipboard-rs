@@ -28,6 +28,38 @@ pub extern "C" fn background_contract() -> bool {
 				.unwrap();
 			assert!(cb.capabilities().multiple_items());
 			assert_eq!(cb.capabilities().watch(), WatchSupport::Polling);
+			assert!(probe(true).unwrap().contains("RFC0001-SELF"));
+			assert_eq!(probe(false).unwrap(), "Ok(Some(RFC0001-SELF))");
+			let html = cb.named_format("public.html").unwrap();
+			cb.write(
+				Item::new()
+					.text("")
+					.with(Value::Native(html, vec![255]))
+					.with(Value::Rtf(vec![123, 255, 125])),
+			)
+			.await
+			.unwrap();
+			let snapshot = sync.inspect().unwrap();
+			let mut slots = sync
+				.read_item(
+					&snapshot,
+					0,
+					&[Format::HtmlFragment, Format::Rtf, Format::Text],
+				)
+				.unwrap()
+				.into_iter();
+			assert!(matches!(
+				slots.next().unwrap().value,
+				Err(ClipboardError::InvalidData(_))
+			));
+			assert_eq!(
+				slots.next().unwrap().value.unwrap(),
+				Some(Value::Rtf(vec![123, 255, 125]))
+			);
+			assert_eq!(
+				slots.next().unwrap().value.unwrap(),
+				Some(Value::Text(String::new()))
+			);
 			let files = vec![
 				PathBuf::from("/tmp/a b#%.txt"),
 				PathBuf::from("/tmp/中文.txt"),
@@ -90,4 +122,47 @@ pub extern "C" fn background_contract() -> bool {
 		})
 	})
 	.is_ok()
+}
+
+// Linked only by the manual test app. Access occurs on an explicit button
+// press. Report synthetic markers and error metadata without logging user data.
+fn probe(write_control: bool) -> clipboard_rs::Result<String> {
+	let cb = Options::new()
+		.timeout(Duration::from_secs(45))
+		.open_blocking()?;
+	if write_control {
+		cb.write_text("RFC0001-SELF")?;
+		return Ok("写入 RFC0001-SELF 成功".into());
+	}
+	Ok(match cb.read_text()? {
+		None => "Ok(None)".into(),
+		Some(s) => match s.as_str() {
+			"RFC0001-SELF" | "RFC0001-ALLOW" | "RFC0001-DENY" => format!("Ok(Some({s}))"),
+			"" => "Ok(Some(空串))".into(),
+			_ => "Ok(Some(其他文本))".into(),
+		},
+	})
+}
+
+#[no_mangle]
+pub extern "C" fn clipboard_probe(write_control: bool) -> *mut std::ffi::c_char {
+	let start = std::time::Instant::now();
+	let result = catch_unwind(|| match probe(write_control) {
+		Ok(value) => value,
+		Err(error) => format!("{error:?}"),
+	})
+	.unwrap_or_else(|_| "探针发生 panic".into());
+	let text = format!("{result} ({} ms)", start.elapsed().as_millis());
+	std::ffi::CString::new(text.replace('\0', " "))
+		.unwrap()
+		.into_raw()
+}
+
+/// # Safety
+/// Pass the live pointer obtained from clipboard_probe exactly once.
+#[no_mangle]
+pub unsafe extern "C" fn clipboard_probe_free(result: *mut std::ffi::c_char) {
+	if !result.is_null() {
+		drop(unsafe { std::ffi::CString::from_raw(result) });
+	}
 }

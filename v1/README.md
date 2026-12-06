@@ -46,3 +46,9 @@ tests/ios-app/run.sh
 # Windows 或 macOS，在专用桌面运行
 cargo test --features image -- --include-ignored --test-threads=1
 ```
+
+## 验收与迁移
+
+- [RFC 0001 验收记录与剩余覆盖](docs/rfc-0001-acceptance.zh-CN.md)
+- [从 0.3.x 迁移到 1.0](docs/migration-0.3-to-1.0.zh-CN.md)
+- [iOS 真机跨应用粘贴授权操作和记录表](docs/ios-device-paste-permission.zh-CN.md)

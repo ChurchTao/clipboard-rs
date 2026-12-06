@@ -23,7 +23,8 @@ for ((i=0; i<100; i++)); do
         if [[ -S "$socket" ]] && compgen -G "$XDG_RUNTIME_DIR/sway-ipc.*.sock" >/dev/null; then
             export WAYLAND_DISPLAY="${socket##*/}"
             ipc=( "$XDG_RUNTIME_DIR"/sway-ipc.*.sock )
-            swaymsg -s "${ipc[0]}" seat seat1 attach '*' >/dev/null
+            export SWAYSOCK="${ipc[0]}"
+            swaymsg -s "$SWAYSOCK" seat seat1 attach '*' >/dev/null
             "$@"
             exit
         fi

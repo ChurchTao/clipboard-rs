@@ -211,4 +211,42 @@ mod tests {
 		assert!(block_on(second.next()).unwrap().is_err());
 		assert!(block_on(second.next()).is_none());
 	}
+
+	#[test]
+	fn abandoned_next_and_stale_monitor_do_not_cancel_new_events() {
+		use std::sync::mpsc;
+		let hub = Hub::default();
+		let (tx, rx) = mpsc::channel::<()>();
+		let mut old = None;
+		let mut first = hub
+			.subscribe(|p| {
+				old = Some(p);
+				Ok(Box::new(tx))
+			})
+			.unwrap();
+		drop(first.cancel_handle());
+		assert!(block_on(poll_once(first.next())).is_none());
+		let old = old.unwrap();
+		old.notify();
+		assert!(block_on(first.next()).unwrap().is_ok());
+		old.notify();
+		first.cancel_handle().cancel();
+		assert!(block_on(first.next()).is_none());
+		assert!(matches!(
+			rx.try_recv(),
+			Err(mpsc::TryRecvError::Disconnected)
+		));
+		let mut new = None;
+		let mut second = hub
+			.subscribe(|p| {
+				new = Some(p);
+				Ok(Box::new(()))
+			})
+			.unwrap();
+		old.failed(crate::closed());
+		old.notify();
+		assert!(block_on(poll_once(second.next())).is_none());
+		new.unwrap().notify();
+		assert!(block_on(second.next()).unwrap().is_ok());
+	}
 }

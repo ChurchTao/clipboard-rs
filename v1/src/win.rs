@@ -156,6 +156,40 @@ fn html_fragment(bytes: &[u8]) -> Result<Vec<u8>> {
 	};
 	Ok(bytes.get(start..end).ok_or_else(bad)?.to_vec())
 }
+struct PreparedFormat {
+	id: u32,
+	bytes: Vec<u8>,
+	inputs: Vec<(usize, Format)>,
+}
+
+// EmptyClipboard is the irreversible boundary. One native format may satisfy
+// several input representations, interleaved with representations of other IDs.
+fn publish(
+	wire: &[PreparedFormat],
+	empty: impl FnOnce() -> Result<()>,
+	mut set: impl FnMut(u32, &[u8]) -> Result<()>,
+) -> Result<()> {
+	empty()?;
+	for (index, entry) in wire.iter().enumerate() {
+		if let Err(cause) = set(entry.id, &entry.bytes) {
+			let mut inputs: Vec<_> = wire[..index].iter().flat_map(|e| &e.inputs).collect();
+			inputs.sort_unstable_by_key(|(position, _)| *position);
+			let committed = inputs
+				.into_iter()
+				.map(|(_, format)| WrittenFormat {
+					item_index: 0,
+					format: format.clone(),
+				})
+				.collect();
+			return Err(ClipboardError::PartialWrite {
+				committed,
+				cause: Box::new(cause),
+			});
+		}
+	}
+	Ok(())
+}
+
 impl Driver for Windows {
 	fn revision(&self, _: &Request<'_>) -> Result<u64> {
 		Ok(raw::seq_num().map_or(0, |n| n.get().into()))
@@ -259,8 +293,8 @@ impl Driver for Windows {
 	}
 	fn replace(&mut self, mut items: Vec<Vec<Payload>>, r: &Request<'_>) -> Result<()> {
 		let values = items.pop().unwrap_or_default();
-		let mut wire: Vec<(u32, Vec<u8>, Vec<Format>)> = Vec::new();
-		for p in values {
+		let mut wire: Vec<PreparedFormat> = Vec::new();
+		for (position, p) in values.into_iter().enumerate() {
 			let id = self.id(&p.format)?;
 			if !windows_bytes(id) {
 				return Err(ClipboardError::Unsupported(
@@ -290,34 +324,28 @@ impl Driver for Windows {
 					"empty native memory object".into(),
 				));
 			}
-			if let Some((_, existing, formats)) = wire.iter_mut().find(|(code, _, _)| *code == id) {
-				if *existing != bytes {
+			if let Some(entry) = wire.iter_mut().find(|entry| entry.id == id) {
+				if entry.bytes != bytes {
 					return Err(ClipboardError::InvalidInput(
 						"conflicting native representations".into(),
 					));
 				}
-				formats.push(p.format);
+				entry.inputs.push((position, p.format));
 			} else {
-				wire.push((id, bytes, vec![p.format]));
+				wire.push(PreparedFormat {
+					id,
+					bytes,
+					inputs: vec![(position, p.format)],
+				});
 			}
 		}
 		let _guard = self.lock(r)?;
 		r.check()?;
-		raw::empty().map_err(error)?;
-		let mut committed = Vec::new();
-		for (id, bytes, formats) in wire {
-			if let Err(e) = raw::set_without_clear(id, &bytes) {
-				return Err(ClipboardError::PartialWrite {
-					committed,
-					cause: Box::new(error(e)),
-				});
-			}
-			committed.extend(formats.into_iter().map(|format| WrittenFormat {
-				item_index: 0,
-				format,
-			}));
-		}
-		Ok(())
+		publish(
+			&wire,
+			|| raw::empty().map_err(error),
+			|id, bytes| raw::set_without_clear(id, bytes).map_err(error),
+		)
 	}
 	fn monitor(&self, publisher: Publisher) -> Result<MonitorGuard> {
 		let (tx, rx) = mpsc::sync_channel(1);
@@ -353,6 +381,62 @@ impl Driver for Windows {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn publication_reports_only_confirmed_inputs_in_original_order() {
+		let native = Format::Native(NativeFormat {
+			session: 1,
+			name: "alias".into(),
+			id: None,
+		});
+		let wire = [
+			PreparedFormat {
+				id: 1,
+				bytes: vec![11],
+				inputs: vec![(0, Format::Text), (2, native.clone())],
+			},
+			PreparedFormat {
+				id: 2,
+				bytes: vec![12],
+				inputs: vec![(1, Format::Rtf)],
+			},
+			PreparedFormat {
+				id: 3,
+				bytes: vec![13],
+				inputs: vec![(3, Format::Png)],
+			},
+		];
+		assert!(matches!(
+			publish(&wire, || Err(closed()), |_, _| unreachable!()),
+			Err(ClipboardError::Unavailable(_))
+		));
+		for (failed_id, expected) in [(1, vec![]), (3, vec![Format::Text, Format::Rtf, native])] {
+			let mut attempted = Vec::new();
+			let result = publish(
+				&wire,
+				|| Ok(()),
+				|id, bytes| {
+					attempted.push(id);
+					assert_eq!(bytes, &[(10 + id) as u8]);
+					if id == failed_id {
+						Err(closed())
+					} else {
+						Ok(())
+					}
+				},
+			);
+			let Err(ClipboardError::PartialWrite { committed, cause }) = result else {
+				panic!("missing partial write")
+			};
+			assert!(matches!(*cause, ClipboardError::Unavailable(_)));
+			assert_eq!(attempted, (1..=failed_id).collect::<Vec<_>>());
+			assert!(committed.iter().all(|w| w.item_index == 0));
+			assert_eq!(
+				committed.into_iter().map(|w| w.format).collect::<Vec<_>>(),
+				expected
+			);
+		}
+	}
 
 	#[test]
 	fn cf_html_offsets_are_byte_offsets() {

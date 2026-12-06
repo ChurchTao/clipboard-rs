@@ -233,7 +233,10 @@ fn dropping_pending_read_releases_the_session_worker() {
 	use x11rb::{
 		connection::Connection,
 		protocol::{
-			xproto::{ConnectionExt, CreateWindowAux, WindowClass},
+			xproto::{
+				ConnectionExt, CreateWindowAux, EventMask, SelectionNotifyEvent,
+				SelectionRequestEvent, WindowClass, SELECTION_NOTIFY_EVENT,
+			},
 			Event,
 		},
 		CURRENT_TIME,
@@ -272,18 +275,40 @@ fn dropping_pending_read_releases_the_session_worker() {
 	assert!(block_on(poll_once(read.as_mut())).is_none());
 	let (request, received) = mpsc::channel();
 	let provider = thread::spawn(move || {
-		while let Ok(event) = conn.wait_for_event() {
-			if matches!(event, Event::SelectionRequest(_)) {
-				request.send(()).unwrap();
-				break;
+		let next = || loop {
+			if let Event::SelectionRequest(e) = conn.wait_for_event().unwrap() {
+				break e;
 			}
-		}
+		};
+		let refuse = |e: SelectionRequestEvent| {
+			let event = SelectionNotifyEvent {
+				response_type: SELECTION_NOTIFY_EVENT,
+				sequence: 0,
+				time: e.time,
+				requestor: e.requestor,
+				selection: e.selection,
+				target: e.target,
+				property: x11rb::NONE,
+			};
+			conn.send_event(false, e.requestor, EventMask::NO_EVENT, event)
+				.unwrap()
+				.check()
+		};
+		let old = next();
+		request.send(()).unwrap();
+		let current = next();
+		assert_ne!(old.requestor, current.requestor);
+		assert!(
+			matches!(refuse(old), Err(x11rb::errors::ReplyError::X11Error(e)) if e.error_kind == x11rb::protocol::ErrorKind::Window)
+		);
+		refuse(current).unwrap();
 		conn
 	});
 	received.recv_timeout(Duration::from_secs(5)).unwrap();
-	let _live_provider = provider.join().unwrap();
-	drop(read); // The provider still owns the selection and has not sent any reply.
+	drop(read);
 	let start = std::time::Instant::now();
+	assert_eq!(block_on(clipboard.read_text()).unwrap(), None);
+	let _live_provider = provider.join().unwrap();
 	block_on(clipboard.write_text("after cancellation")).unwrap();
 	assert_eq!(
 		block_on(clipboard.read_text()).unwrap().as_deref(),
@@ -574,4 +599,166 @@ fn file_pixel_multiformat_contract() {
 		exact.read_preferred(&[Format::Rgba8]).unwrap(),
 		Some(Value::Rgba8(one))
 	);
+}
+
+#[test]
+#[ignore = "requires a dedicated clipboard"]
+fn invalid_html_isolated_to_its_slot_and_batches_preflight() {
+	use clipboard_rs::Backend;
+	let writer = blocking::Clipboard::open().unwrap();
+	let html = match writer.capabilities().backend() {
+		Backend::Windows => "HTML Format",
+		Backend::MacOs => "public.html",
+		_ => "text/html",
+	};
+	let raw = writer.named_format(html).unwrap();
+	let rtf = vec![123, 92, 255, 125];
+	writer
+		.write(
+			Item::new()
+				.with(Value::Native(raw.clone(), vec![255]))
+				.text("abcd")
+				.with(Value::Rtf(rtf.clone())),
+		)
+		.unwrap();
+	let reader = block_on(Clipboard::open()).unwrap();
+	let offer = block_on(reader.inspect()).unwrap();
+	let formats = [Format::Rtf, Format::HtmlFragment, Format::Text];
+	let slots = block_on(reader.read_item(&offer, 0, &formats)).unwrap();
+	assert!(slots.iter().map(|s| &s.format).eq(formats.iter()));
+	let mut slots = slots.into_iter().map(|s| s.value);
+	assert_eq!(slots.next().unwrap().unwrap(), Some(Value::Rtf(rtf)));
+	assert!(matches!(
+		slots.next().unwrap(),
+		Err(ClipboardError::InvalidData(_))
+	));
+	assert_eq!(
+		slots.next().unwrap().unwrap(),
+		Some(Value::Text("abcd".into()))
+	);
+	assert!(matches!(
+		block_on(reader.read_preferred(&[Format::HtmlFragment, Format::Text])),
+		Err(ClipboardError::InvalidData(_))
+	));
+	assert!(block_on(reader.read_item(&offer, 0, &[]))
+		.unwrap()
+		.is_empty());
+	assert!(matches!(
+		block_on(reader.read_item(&offer, 1, &[])),
+		Err(ClipboardError::InvalidInput(_))
+	));
+	for formats in [
+		vec![],
+		vec![Format::Text, Format::Text],
+		vec![Format::Native(raw.clone())],
+	] {
+		assert!(matches!(
+			block_on(reader.read_preferred(&formats)),
+			Err(ClipboardError::InvalidInput(_))
+		));
+	}
+	assert!(matches!(
+		block_on(reader.read_item(&offer, 0, &[Format::Text, Format::Text])),
+		Err(ClipboardError::InvalidInput(_))
+	));
+	for items in [vec![], vec![Item::new().text("valid"), Item::new()]] {
+		assert!(matches!(
+			writer.write_items(items),
+			Err(ClipboardError::InvalidInput(_))
+		));
+	}
+	assert!(matches!(
+		writer.write(
+			Item::new()
+				.html_fragment("<b/>")
+				.with(Value::Native(raw, vec![1]))
+		),
+		Err(ClipboardError::InvalidInput(_))
+	));
+	let limited = Options::new().max_bytes(6).open_blocking().unwrap();
+	let offer = limited.inspect().unwrap();
+	assert!(matches!(
+		limited.read_item(&offer, 0, &[Format::Text, Format::Rtf]),
+		Err(ClipboardError::TooLarge(_))
+	));
+	assert!(matches!(
+		limited.write(Item::new().text("abcd").with(Value::Rtf(vec![1; 4]))),
+		Err(ClipboardError::TooLarge(_))
+	));
+	assert_eq!(writer.read_text().unwrap().as_deref(), Some("abcd"));
+}
+
+#[test]
+#[cfg(all(target_os = "linux", feature = "wayland", feature = "x11"))]
+#[ignore = "run with Xvfb and an unavailable WAYLAND_DISPLAY"]
+fn auto_falls_back_without_a_named_seat() {
+	use clipboard_rs::Backend;
+	let options = Options::new();
+	assert_eq!(
+		options
+			.clone()
+			.open_blocking()
+			.unwrap()
+			.capabilities()
+			.backend(),
+		Backend::X11
+	);
+	assert!(matches!(
+		options.clone().backend(Backend::Wayland).open_blocking(),
+		Err(ClipboardError::Unavailable(_))
+	));
+	assert!(matches!(
+		options.seat("seat0").open_blocking(),
+		Err(ClipboardError::Unavailable(_))
+	));
+}
+
+#[test]
+#[cfg(all(target_os = "linux", feature = "x11"))]
+fn x11_without_xfixes_keeps_clipboard_io() {
+	if std::env::var_os("CLIPBOARD_RS_TEST_NO_XFIXES").is_none() {
+		return;
+	}
+	let cb = Options::new()
+		.backend(clipboard_rs::Backend::X11)
+		.open_blocking()
+		.unwrap();
+	assert_eq!(
+		cb.capabilities().watch(),
+		clipboard_rs::WatchSupport::Unavailable
+	);
+	assert!(matches!(
+		cb.subscribe(),
+		Err(ClipboardError::Unsupported(_))
+	));
+	cb.write_text("without XFixes").unwrap();
+	assert_eq!(cb.read_text().unwrap().as_deref(), Some("without XFixes"));
+}
+
+#[test]
+#[cfg(all(target_os = "linux", feature = "wayland"))]
+fn disconnected_wayland_subscription_ends_after_one_error() {
+	// The harness passes the private compositor's IPC socket only for this case.
+	let Some(socket) = std::env::var_os("CLIPBOARD_RS_TEST_EXIT_SWAY") else {
+		return;
+	};
+	let cb = Options::new()
+		.backend(clipboard_rs::Backend::Wayland)
+		.open_blocking()
+		.unwrap();
+	let mut sub = cb.subscribe().unwrap();
+	Command::new("swaymsg")
+		.arg("-s")
+		.arg(socket)
+		.arg("exit")
+		.output()
+		.unwrap();
+	let (tx, rx) = mpsc::channel();
+	let waiter = thread::spawn(move || {
+		let failed = sub.by_ref().any(|event| event.is_err());
+		tx.send(failed && sub.next().is_none()).unwrap();
+	});
+	assert!(rx.recv_timeout(Duration::from_secs(5)).unwrap());
+	waiter.join().unwrap();
+	assert!(cb.inspect().is_err());
 }
