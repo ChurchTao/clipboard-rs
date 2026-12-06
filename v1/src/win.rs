@@ -19,6 +19,10 @@ fn registered(name: &str) -> Result<u32> {
 		.ok_or_else(|| ClipboardError::InvalidInput("cannot register clipboard format".into()))
 }
 
+// Serialize local contenders with FIFO hand-off. External applications still
+// arbitrate through OpenClipboard.
+static BOARD: parking_lot::FairMutex<()> = parking_lot::FairMutex::new(());
+
 struct OwnerWindow(usize);
 impl OwnerWindow {
 	fn new() -> Result<Self> {
@@ -60,6 +64,7 @@ impl Drop for OwnerWindow {
 }
 pub(super) struct Windows {
 	window: OwnerWindow,
+	reader: Arc<native_reader::NativeReader>,
 	html: u32,
 	rtf: u32,
 	png: u32,
@@ -68,6 +73,7 @@ impl Windows {
 	pub fn open() -> Result<Self> {
 		Ok(Self {
 			window: OwnerWindow::new()?,
+			reader: native_reader::NativeReader::shared(),
 			html: registered("HTML Format")?,
 			rtf: registered("Rich Text Format")?,
 			png: registered("PNG")?,
@@ -201,6 +207,7 @@ impl Driver for Windows {
 		Ok(raw::seq_num().map_or(0, |n| n.get().into()))
 	}
 	fn targets(&self, r: &Request<'_>) -> Result<Vec<Vec<Target>>> {
+		let _turn = native_reader::acquire(&BOARD, r)?;
 		let _guard = self.lock(r)?;
 		let targets: Vec<_> = raw::EnumFormats::new()
 			.map(|id| {
@@ -250,29 +257,27 @@ impl Driver for Windows {
 		limit: usize,
 		r: &Request<'_>,
 	) -> Result<Option<Vec<u8>>> {
-		let _guard = self.lock(r)?;
-		if !clipboard_win::is_format_avail(t.id) {
-			return Ok(None);
-		}
 		if !windows_bytes(t.id) {
 			return Err(ClipboardError::Unsupported(
 				"format has no byte representation".into(),
 			));
 		}
-		let size = raw::size(t.id)
-			.ok_or_else(|| ClipboardError::InvalidData("invalid clipboard memory handle".into()))?
-			.get();
 		// UTF-16 and CF_HTML framing can be larger than the returned payload.
 		let bound = match f {
 			Format::Text => limit.saturating_add(1).saturating_mul(2),
 			Format::HtmlFragment => limit.saturating_add(65536),
 			_ => limit,
 		};
-		if size > bound {
-			return Err(too_large());
-		}
-		let mut bytes = Vec::new();
-		raw::get_vec(t.id, &mut bytes).map_err(error)?;
+		let bytes = {
+			let _turn = native_reader::acquire(&BOARD, r)?;
+			let Some(bytes) = self
+				.reader
+				.read(self.revision(r)?, u64::from(t.id), "", bound, r)?
+			else {
+				return Ok(None);
+			};
+			bytes
+		};
 		match f {
 			Format::Text => {
 				let (pairs, remainder) = bytes.as_chunks::<2>();
@@ -347,6 +352,7 @@ impl Driver for Windows {
 		}
 		let start = Instant::now();
 		let mut retries = 0;
+		let turn = native_reader::acquire(&BOARD, r)?;
 		let guard = self.counted_lock(r, &mut retries)?;
 		let acquired = Instant::now();
 		r.check()?;
@@ -356,6 +362,7 @@ impl Driver for Windows {
 			|id, bytes| raw::set_without_clear(id, bytes).map_err(error),
 		);
 		drop(guard);
+		drop(turn);
 		let released = Instant::now();
 		if std::env::var_os("CLIPBOARD_RS_PROFILE_WRITE").is_some()
 			&& std::path::Path::new("warm").exists()

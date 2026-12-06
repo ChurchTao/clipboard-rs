@@ -28,6 +28,8 @@ mod apple;
 mod ios;
 #[cfg(target_os = "macos")]
 mod mac;
+#[cfg(any(windows, target_os = "macos"))]
+mod native_reader;
 #[cfg(all(target_os = "linux", feature = "wayland"))]
 mod wayland;
 #[cfg(windows)]

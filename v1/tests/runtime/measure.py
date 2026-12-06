@@ -77,6 +77,7 @@ def stall(client, backend, directory):
                 watchdog = next((phase for phase in ("followup-read", "followup-write")
                                  if (directory / phase).exists()), "read")
                 print(f"45 s watchdog released the external provider during {watchdog}", flush=True)
+            assert peer.poll() is None, "provider exited before follow-up write and read"
             peer.kill()
             peer.wait(timeout=5)
             wait_marker(reader, directory / "release-provider", 15)

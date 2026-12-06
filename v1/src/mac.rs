@@ -30,6 +30,7 @@ fn access(r: &Request<'_>) -> Result<parking_lot::MutexGuard<'static, ()>> {
 
 pub(super) struct Mac {
 	board: Retained<NSPasteboard>,
+	reader: Arc<native_reader::NativeReader>,
 	interval: Duration,
 	timeout: Duration,
 }
@@ -41,6 +42,7 @@ impl Mac {
 		})?;
 		Ok(Self {
 			board: NSPasteboard::generalPasteboard(),
+			reader: native_reader::NativeReader::shared(),
 			interval: o.poll_interval,
 			timeout: o.timeout,
 		})
@@ -81,24 +83,9 @@ impl Driver for Mac {
 		limit: usize,
 		r: &Request<'_>,
 	) -> Result<Option<Vec<u8>>> {
-		let _guard = access(r)?;
-		autoreleasepool(|_| {
-			let Some(items) = self.board.pasteboardItems() else {
-				return Ok(None);
-			};
-			if index >= items.len() {
-				return Ok(None);
-			}
-			let item = items.objectAtIndex(index);
-			let Some(data) = item.dataForType(&NSString::from_str(&target.name)) else {
-				return Ok(None);
-			};
-			r.check()?;
-			if data.len() > limit {
-				return Err(too_large());
-			}
-			Ok(Some(data.to_vec()))
-		})
+		let revision = self.revision(r)?;
+		self.reader
+			.read(revision, index as u64, &target.name, limit, r)
 	}
 	fn replace(&mut self, items: Vec<Vec<Payload>>, r: &Request<'_>) -> Result<()> {
 		autoreleasepool(|_| {

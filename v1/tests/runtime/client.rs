@@ -52,24 +52,8 @@ fn stalled_reader(backend: Backend) -> Result<()> {
 		"followup_read_ms={:.3} result={read:?}",
 		start.elapsed().as_secs_f64() * 1000.0
 	);
-	if matches!(backend, Backend::X11 | Backend::Wayland) {
-		assert!(
-			write.is_ok(),
-			"a stalled selection must not block the next write"
-		);
-	}
-	if write.is_ok() {
-		assert_eq!(read?.as_deref(), Some("recovered"));
-	} else {
-		assert!(matches!(
-			write,
-			Err(ClipboardError::Busy(_) | ClipboardError::Timeout(_))
-		));
-		assert!(matches!(
-			read,
-			Err(ClipboardError::Busy(_) | ClipboardError::Timeout(_))
-		));
-	}
+	write?;
+	assert_eq!(read?.as_deref(), Some("recovered"));
 	fs::write("release-provider", []).unwrap();
 	wait_for_controller();
 	let start = Instant::now();
