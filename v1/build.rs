@@ -22,7 +22,13 @@ fn main() {
 	} else if os == "macos" {
 		cmd.args(["-O2", "-x", "objective-c", "-fobjc-arc"])
 			.arg(source)
-			.args(["-framework", "AppKit", "-o"])
+			.args([
+				"-framework",
+				"AppKit",
+				"-framework",
+				"ApplicationServices",
+				"-o",
+			])
 			.arg(exe);
 	} else {
 		cmd.arg("-O2")
