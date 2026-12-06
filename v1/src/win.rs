@@ -212,12 +212,14 @@ impl Driver for Windows {
 		raw::get_vec(t.id, &mut bytes).map_err(error)?;
 		match f {
 			Format::Text => {
-				if bytes.len() % 2 != 0 {
+				let (pairs, remainder) = bytes.as_chunks::<2>();
+				if !remainder.is_empty() {
 					return Err(ClipboardError::InvalidData("odd UTF-16 byte count".into()));
 				}
-				let units = bytes
-					.chunks_exact(2)
-					.map(|b| u16::from_le_bytes([b[0], b[1]]))
+				let units = pairs
+					.iter()
+					.copied()
+					.map(u16::from_le_bytes)
 					.take_while(|u| *u != 0);
 				let mut text = String::new();
 				for c in char::decode_utf16(units) {

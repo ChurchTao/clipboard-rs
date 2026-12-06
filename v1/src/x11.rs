@@ -483,12 +483,13 @@ impl Driver for X11 {
 		let Some(list) = self.receive(self.atoms.TARGETS, 1 << 20, r)? else {
 			return Ok(vec![]);
 		};
-		if list.len() % 4 != 0 {
+		let (atoms, remainder) = list.as_chunks::<4>();
+		if !remainder.is_empty() {
 			return Err(ClipboardError::InvalidData("invalid TARGETS".into()));
 		}
 		let mut result = Vec::new();
-		for bytes in list.chunks_exact(4) {
-			let id = u32::from_ne_bytes(bytes.try_into().unwrap());
+		for &bytes in atoms {
+			let id = u32::from_ne_bytes(bytes);
 			if id == self.atoms.TARGETS {
 				continue;
 			}
