@@ -1,4 +1,4 @@
-use std::{error::Error, sync::Arc, time::Duration};
+use std::{error::Error, path::PathBuf, sync::Arc, time::Duration};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Backend {
@@ -126,6 +126,9 @@ pub enum Format {
 	HtmlFragment,
 	Rtf,
 	Png,
+	Files,
+	#[cfg(feature = "image")]
+	Rgba8,
 	Native(NativeFormat),
 }
 #[derive(Debug, PartialEq, Eq)]
@@ -135,6 +138,9 @@ pub enum Value {
 	HtmlFragment(String),
 	Rtf(Vec<u8>),
 	Png(Vec<u8>),
+	Files(Vec<PathBuf>),
+	#[cfg(feature = "image")]
+	Rgba8(image::RgbaImage),
 	Native(NativeFormat, Vec<u8>),
 }
 impl Value {
@@ -144,16 +150,45 @@ impl Value {
 			Self::HtmlFragment(_) => Format::HtmlFragment,
 			Self::Rtf(_) => Format::Rtf,
 			Self::Png(_) => Format::Png,
+			Self::Files(_) => Format::Files,
+			#[cfg(feature = "image")]
+			Self::Rgba8(_) => Format::Rgba8,
 			Self::Native(id, _) => Format::Native(id.clone()),
 		}
 	}
-	pub(crate) fn into_bytes(self) -> Vec<u8> {
-		match self {
-			Self::Text(s) | Self::HtmlFragment(s) => s.into_bytes(),
-			Self::Png(b) | Self::Rtf(b) | Self::Native(_, b) => b,
+	pub(crate) fn encode(self, backend: Backend, budget: &mut usize) -> Result<Vec<u8>> {
+		#[cfg(feature = "image")]
+		if let Self::Rgba8(img) = self {
+			let encoded = crate::pixels::encode(&img, backend, *budget)?;
+			*budget -= img.as_raw().len();
+			return Ok(encoded);
 		}
+		let bytes = match self {
+			Self::Text(s) | Self::HtmlFragment(s) => s.into_bytes(),
+			Self::Files(paths) => crate::files::encode(&paths, backend, *budget)?,
+			Self::Png(b) | Self::Rtf(b) | Self::Native(_, b) => b,
+			#[cfg(feature = "image")]
+			Self::Rgba8(_) => unreachable!(),
+		};
+		*budget = budget.checked_sub(bytes.len()).ok_or_else(too_large)?;
+		Ok(bytes)
 	}
-	pub(crate) fn decode(format: &Format, bytes: Vec<u8>) -> Result<Self> {
+	pub(crate) fn decode(
+		format: &Format,
+		bytes: Vec<u8>,
+		backend: Backend,
+		target: &Target,
+		budget: &mut usize,
+	) -> Result<Self> {
+		#[cfg(feature = "image")]
+		if *format == Format::Rgba8 {
+			let img = crate::pixels::decode(bytes, target, backend, *budget)?;
+			*budget -= img.as_raw().len();
+			return Ok(Self::Rgba8(img));
+		}
+		#[cfg(not(feature = "image"))]
+		let _ = target;
+		*budget = budget.checked_sub(bytes.len()).ok_or_else(too_large)?;
 		let string = |b| {
 			String::from_utf8(b).map_err(|_| ClipboardError::InvalidData("expected UTF-8".into()))
 		};
@@ -162,6 +197,9 @@ impl Value {
 			Format::HtmlFragment => Self::HtmlFragment(string(bytes)?),
 			Format::Rtf => Self::Rtf(bytes),
 			Format::Png => Self::Png(bytes),
+			Format::Files => Self::Files(crate::files::decode(&bytes, backend)?),
+			#[cfg(feature = "image")]
+			Format::Rgba8 => unreachable!(),
 			Format::Native(id) => Self::Native(id.clone(), bytes),
 		})
 	}
@@ -211,10 +249,15 @@ pub struct ItemInfo {
 }
 impl ItemInfo {
 	pub(crate) fn target(&self, f: &Format) -> Option<&Target> {
-		self.targets.iter().find(|t| match f {
+		let exact = self.targets.iter().find(|t| match f {
 			Format::Native(n) => n.id.map_or_else(|| t.name == n.name, |id| id == t.id),
 			portable => t.portable.as_ref() == Some(portable),
-		})
+		});
+		#[cfg(feature = "image")]
+		if *f == Format::Rgba8 {
+			return exact.or_else(|| self.target(&Format::Png));
+		}
+		exact
 	}
 	pub fn formats(&self) -> &[Format] {
 		&self.formats

@@ -94,6 +94,9 @@ impl Windows {
 			Format::Text => formats::CF_UNICODETEXT,
 			Format::HtmlFragment => self.html,
 			Format::Png => self.png,
+			Format::Files => formats::CF_HDROP,
+			#[cfg(feature = "image")]
+			Format::Rgba8 => formats::CF_DIBV5,
 			Format::Rtf => self.rtf,
 			Format::Native(n) => {
 				if let Some(id) = n.id {
@@ -163,6 +166,8 @@ impl Driver for Windows {
 			.map(|id| {
 				let portable = if id == formats::CF_UNICODETEXT {
 					Some(Format::Text)
+				} else if id == formats::CF_HDROP {
+					Some(Format::Files)
 				} else if id == self.html {
 					Some(Format::HtmlFragment)
 				} else if id == self.rtf {
@@ -172,6 +177,12 @@ impl Driver for Windows {
 				} else {
 					None
 				};
+				#[cfg(feature = "image")]
+				let portable = if matches!(id, formats::CF_DIB | formats::CF_DIBV5) {
+					Some(Format::Rgba8)
+				} else {
+					portable
+				};
 				Target {
 					id,
 					name: raw::format_name_big(id).unwrap_or_else(|| format!("format-{id}")),
@@ -179,6 +190,12 @@ impl Driver for Windows {
 				}
 			})
 			.collect();
+		#[cfg(feature = "image")]
+		let targets = {
+			let mut targets = targets;
+			targets.sort_by_key(|t| t.id != formats::CF_DIBV5);
+			targets
+		};
 		Ok(if targets.is_empty() {
 			vec![]
 		} else {

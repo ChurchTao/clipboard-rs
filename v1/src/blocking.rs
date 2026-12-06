@@ -32,6 +32,12 @@ impl Clipboard {
 	pub fn read_text(&self) -> Result<Option<String>> {
 		block_on(self.0.read_text())
 	}
+	pub fn read_files(&self) -> Result<Option<Vec<std::path::PathBuf>>> {
+		block_on(self.0.read_files())
+	}
+	pub fn write_files(&self, paths: Vec<std::path::PathBuf>) -> Result<()> {
+		block_on(self.0.write_files(paths))
+	}
 	pub fn write_text(&self, s: impl Into<String> + Send) -> Result<()> {
 		block_on(self.0.write_text(s))
 	}

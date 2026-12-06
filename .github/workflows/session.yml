@@ -24,14 +24,15 @@ jobs:
           toolchain: stable
           components: rustfmt, clippy
       - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy --features image --all-targets -- -D warnings
+      - run: cargo check --no-default-features
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb xauth xclip
-          xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" cargo test --no-default-features --features x11 -- --include-ignored --test-threads=1
+          xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" cargo test --no-default-features --features x11,image -- --include-ignored --test-threads=1
       - if: runner.os != 'Linux'
-        run: cargo test -- --include-ignored --test-threads=1
+        run: cargo test --features image -- --include-ignored --test-threads=1
 
   wayland:
     runs-on: ubuntu-latest
@@ -45,4 +46,4 @@ jobs:
         with:
           toolchain: stable
       - run: sudo apt-get update && sudo apt-get install -y sway wl-clipboard
-      - run: tests/with-sway.sh cargo test --no-default-features --features wayland -- --include-ignored --test-threads=1
+      - run: tests/with-sway.sh cargo test --no-default-features --features wayland,image -- --include-ignored --test-threads=1

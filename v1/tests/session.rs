@@ -450,3 +450,128 @@ fn explicit_wayland_rejects_missing_compositor() {
 		.unwrap()
 		.success());
 }
+
+#[test]
+#[ignore = "requires a dedicated system clipboard"]
+fn ordered_file_projection_and_invalid_inputs() {
+	use std::path::PathBuf;
+	let sync = blocking::Clipboard::open().unwrap();
+	let asynchronous = block_on(Clipboard::open()).unwrap();
+	let dir = std::env::temp_dir();
+	let paths = vec![dir.join("a #100%.txt"), dir.join("中文.txt")];
+	sync.write_files(paths.clone()).unwrap();
+	assert_eq!(
+		block_on(asynchronous.read_files()).unwrap(),
+		Some(paths.clone())
+	);
+	let offer = sync.inspect().unwrap();
+	let apple = sync.capabilities().multiple_items();
+	assert_eq!(offer.items().len(), if apple { 2 } else { 1 });
+	if apple {
+		assert_eq!(
+			sync.read_item(&offer, 1, &[Format::Files])
+				.unwrap()
+				.pop()
+				.unwrap()
+				.value
+				.unwrap(),
+			Some(Value::Files(vec![paths[1].clone()]))
+		);
+		assert!(matches!(
+			sync.write(
+				Item::new()
+					.text("untouched")
+					.with(Value::Files(paths.clone()))
+			),
+			Err(ClipboardError::Unsupported(_))
+		));
+	}
+	for invalid in [vec![], vec![PathBuf::from("relative")]] {
+		assert!(matches!(
+			block_on(asynchronous.write_files(invalid)),
+			Err(ClipboardError::InvalidInput(_))
+		));
+	}
+	assert_eq!(sync.read_files().unwrap(), Some(paths.clone()));
+	let mut reversed = paths;
+	reversed.reverse();
+	block_on(asynchronous.write_files(reversed.clone())).unwrap();
+	assert_eq!(sync.read_files().unwrap(), Some(reversed));
+	sync.write_text("plain").unwrap();
+	assert_eq!(sync.read_files().unwrap(), None);
+}
+
+#[cfg(feature = "image")]
+#[test]
+#[ignore = "requires a dedicated system clipboard"]
+fn file_pixel_multiformat_contract() {
+	use image::RgbaImage;
+	let sync = blocking::Clipboard::open().unwrap();
+	let asynchronous = block_on(Clipboard::open()).unwrap();
+	let pixels = RgbaImage::from_raw(
+		2,
+		2,
+		vec![255, 0, 0, 255, 0, 244, 0, 127, 0, 0, 253, 1, 37, 56, 71, 0],
+	)
+	.unwrap();
+	let paths = vec![std::env::temp_dir().join("clip % # 汉字.txt")];
+	for async_write in [false, true] {
+		let item = Item::new()
+			.text(TEXT)
+			.with(Value::Files(paths.clone()))
+			.with(Value::Png(PNG.to_vec()))
+			.with(Value::Rgba8(pixels.clone()));
+		let request = [Format::Rgba8, Format::Files, Format::Png, Format::Text];
+		let slots = if async_write {
+			block_on(asynchronous.write(item)).unwrap();
+			sync.read_item(&sync.inspect().unwrap(), 0, &request)
+				.unwrap()
+		} else {
+			sync.write(item).unwrap();
+			block_on(async {
+				let offer = asynchronous.inspect().await.unwrap();
+				asynchronous.read_item(&offer, 0, &request).await.unwrap()
+			})
+		};
+		assert_eq!(
+			slots
+				.into_iter()
+				.map(|s| s.value.unwrap().unwrap())
+				.collect::<Vec<_>>(),
+			vec![
+				Value::Rgba8(pixels.clone()),
+				Value::Files(paths.clone()),
+				Value::Png(PNG.to_vec()),
+				Value::Text(TEXT.into())
+			]
+		);
+	}
+	sync.write(Item::new().with(Value::Rgba8(pixels.clone())))
+		.unwrap();
+	assert!(!sync.inspect().unwrap().items()[0]
+		.formats()
+		.contains(&Format::Png));
+	let exact = Options::new().max_bytes(16).open_blocking().unwrap();
+	assert_eq!(
+		exact.read_preferred(&[Format::Rgba8]).unwrap(),
+		Some(Value::Rgba8(pixels.clone()))
+	);
+	let small = Options::new().max_bytes(15).open_blocking().unwrap();
+	assert!(matches!(
+		small.read_preferred(&[Format::Rgba8]),
+		Err(ClipboardError::TooLarge(_))
+	));
+	assert!(matches!(
+		small.write(Item::new().with(Value::Rgba8(pixels))),
+		Err(ClipboardError::TooLarge(_))
+	));
+	let mut png = std::io::Cursor::new(Vec::new());
+	let one = RgbaImage::from_pixel(1, 1, image::Rgba([8, 7, 6, 5]));
+	one.write_to(&mut png, image::ImageFormat::Png).unwrap();
+	sync.write(Item::new().with(Value::Png(png.into_inner())))
+		.unwrap();
+	assert_eq!(
+		exact.read_preferred(&[Format::Rgba8]).unwrap(),
+		Some(Value::Rgba8(one))
+	);
+}

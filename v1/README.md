@@ -2,7 +2,9 @@
 
 本目录是 [RFC 0001](../docs/rfcs/0001-clipboard-api.zh-CN.md) 的桌面后端实现。它与仓库根目录的 0.3.x 独立构建。在下游项目的 Cargo.toml 中将 `clipboard-rs` 的 `path` 指向此目录即可使用。
 
-Windows、macOS、X11 和 Wayland 共用同步与异步 API。单个 `Item` 可以同时提交文本、HTML 片段、RTF、PNG 和原生字节。`inspect()` 枚举项及其表示，`read_item()` 读取指定项，`read_preferred()` 先选首个匹配项，再按调用方偏好选格式。文件列表、像素转换和 iOS 属于后续阶段。
+Windows、macOS、X11 和 Wayland 共用同步与异步 API。单个 `Item` 可以同时提交文本、HTML 片段、RTF、PNG 和原生字节。`inspect()` 枚举项及其表示，`read_item()` 读取指定项，`read_preferred()` 先选首个匹配项，再按调用方偏好选格式。`read_files()`、`write_files(Vec<PathBuf>)` 按顺序读写本地绝对路径。macOS 将多个文件展开为多个项，单个文件也可以与文本和图像放在同一项。
+
+启用可选的 `image` feature 后，通过 `Value::Rgba8(image::RgbaImage)` 写入紧密排列、非预乘 alpha 的 RGBA，通过 `Format::Rgba8` 读取像素。Windows 发布 DIBV5，macOS 发布 TIFF，X11 与 Wayland 发布 BMP。读取也支持从 PNG 转换，`Format::Png` 始终返回已有的 PNG 原字节。
 
 | 后端 | 内容与所有权 | 监听与一致性 |
 | --- | --- | --- |

@@ -381,6 +381,9 @@ fn portable(name: &str) -> Option<Format> {
 		"text/html" => Some(Format::HtmlFragment),
 		"text/rtf" | "application/rtf" => Some(Format::Rtf),
 		"image/png" => Some(Format::Png),
+		"text/uri-list" => Some(Format::Files),
+		#[cfg(feature = "image")]
+		"image/bmp" | "image/x-bmp" => Some(Format::Rgba8),
 		_ => None,
 	}
 }
@@ -470,6 +473,9 @@ impl Driver for Wayland {
 				Format::HtmlFragment => "text/html",
 				Format::Rtf => "text/rtf",
 				Format::Png => "image/png",
+				Format::Files => "text/uri-list",
+				#[cfg(feature = "image")]
+				Format::Rgba8 => "image/bmp",
 				Format::Native(n) => &n.name,
 			};
 			// Wayland messages have a 16-bit total wire size; libwayland's socket

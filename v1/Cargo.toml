@@ -9,10 +9,12 @@ publish = false
 
 [features]
 default = ["x11", "wayland"]
+image = ["dep:image"]
 wayland = ["dep:wayland-client", "dep:wayland-protocols", "dep:wayland-protocols-wlr", "dep:rustix"]
 x11 = ["dep:x11rb", "dep:rustix"]
 
 [dependencies]
+image = { version = "0.25.10", default-features = false, features = ["png","bmp","tiff"], optional = true }
 async-channel = "2"
 futures-channel = "0.3"
 futures-lite = "2"
@@ -27,6 +29,7 @@ x11rb = { version = "0.13", optional = true, features = ["xfixes"] }
 rustix = { version = "1", optional = true, features = ["event","fs"] }
 
 [target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Globalization"] }
 clipboard-win = { version = "5.4", features = ["monitor", "std"] }
 windows-win = "3"
 

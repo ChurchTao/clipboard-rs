@@ -24,6 +24,9 @@ fn type_name(format: &Format) -> &str {
 		Format::Text => "public.utf8-plain-text",
 		Format::HtmlFragment => "public.html",
 		Format::Png => "public.png",
+		Format::Files => "public.file-url",
+		#[cfg(feature = "image")]
+		Format::Rgba8 => "public.tiff",
 		Format::Rtf => "public.rtf",
 		Format::Native(n) => &n.name,
 	}
@@ -40,10 +43,17 @@ impl Driver for Mac {
 					let mut targets = Vec::new();
 					for (id, ty) in item.types().iter().enumerate() {
 						let name = ty.to_string();
-						let portable =
-							[Format::Text, Format::HtmlFragment, Format::Rtf, Format::Png]
-								.into_iter()
-								.find(|f| type_name(f) == name);
+						let portable = [
+							Format::Text,
+							Format::HtmlFragment,
+							Format::Rtf,
+							Format::Png,
+							Format::Files,
+							#[cfg(feature = "image")]
+							Format::Rgba8,
+						]
+						.into_iter()
+						.find(|f| type_name(f) == name);
 						targets.push(Target {
 							id: id as u32,
 							portable,

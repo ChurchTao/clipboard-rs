@@ -24,7 +24,7 @@ use x11rb::{
 	CURRENT_TIME, NONE,
 };
 
-x11rb::atom_manager! { Atoms: AtomCookies { CLIPBOARD, TARGETS, INCR, PROPERTY, UTF8_STRING, HTML: b"text/html", RTF: b"text/rtf", PNG: b"image/png", } }
+x11rb::atom_manager! { Atoms: AtomCookies { CLIPBOARD, TARGETS, INCR, PROPERTY, UTF8_STRING, HTML: b"text/html", RTF: b"text/rtf", PNG: b"image/png", FILES: b"text/uri-list", BMP: b"image/bmp", } }
 
 fn error(e: impl std::error::Error + Send + Sync + 'static) -> ClipboardError {
 	ClipboardError::Backend(ErrorContext::native(Backend::X11, None, e))
@@ -401,6 +401,9 @@ impl X11 {
 			Format::HtmlFragment => self.atoms.HTML,
 			Format::Rtf => self.atoms.RTF,
 			Format::Png => self.atoms.PNG,
+			Format::Files => self.atoms.FILES,
+			#[cfg(feature = "image")]
+			Format::Rgba8 => self.atoms.BMP,
 			Format::Native(n) => match n.id {
 				Some(id) => id,
 				None => {
@@ -504,6 +507,9 @@ impl Driver for X11 {
 				"text/html" => Some(Format::HtmlFragment),
 				"text/rtf" => Some(Format::Rtf),
 				"image/png" => Some(Format::Png),
+				"text/uri-list" => Some(Format::Files),
+				#[cfg(feature = "image")]
+				"image/bmp" | "image/x-bmp" => Some(Format::Rgba8),
 				"TIMESTAMP" | "MULTIPLE" | "SAVE_TARGETS" | "INCR" => continue,
 				_ => None,
 			};

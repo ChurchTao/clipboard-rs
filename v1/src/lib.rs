@@ -12,6 +12,10 @@
 #[cfg(target_os = "android")]
 compile_error!("clipboard-rs does not support Android");
 pub mod blocking;
+mod files;
+#[cfg(feature = "image")]
+mod pixels;
+use std::path::PathBuf;
 mod types;
 mod watch;
 pub use types::*;
@@ -100,6 +104,10 @@ impl Worker {
 							.then_some(t.id),
 					}));
 				}
+				#[cfg(feature = "image")]
+				if formats.contains(&Format::Png) && !formats.contains(&Format::Rgba8) {
+					formats.push(Format::Rgba8)
+				}
 				ItemInfo {
 					index,
 					formats,
@@ -156,11 +164,17 @@ impl Worker {
 		let Some(t) = item.target(f) else {
 			return Ok(None);
 		};
-		let Some(bytes) = self.driver.read(item.index, t, f, *budget, r)? else {
+		let wire_limit = *budget;
+		#[cfg(feature = "image")]
+		let wire_limit = if *f == Format::Rgba8 {
+			pixels::wire_limit(*budget)
+		} else {
+			wire_limit
+		};
+		let Some(bytes) = self.driver.read(item.index, t, f, wire_limit, r)? else {
 			return Ok(None);
 		};
-		*budget = budget.checked_sub(bytes.len()).ok_or_else(too_large)?;
-		Value::decode(f, bytes).map(Some)
+		Value::decode(f, bytes, self.caps.backend, t, budget).map(Some)
 	}
 	fn preferred(&self, formats: &[Format], r: &Request<'_>) -> Result<Option<Value>> {
 		if formats.is_empty() {
@@ -224,8 +238,7 @@ impl Worker {
 			for value in item.0 {
 				let format = value.format();
 				self.validate_format(&format)?;
-				let bytes = value.into_bytes();
-				budget = budget.checked_sub(bytes.len()).ok_or_else(too_large)?;
+				let bytes = value.encode(self.caps.backend, &mut budget)?;
 				values.push(Payload { format, bytes });
 			}
 			groups.push(values);
@@ -462,6 +475,37 @@ impl Clipboard {
 				Value::Text(s) => s,
 				_ => unreachable!(),
 			}))
+	}
+	/// Collect the ordered file representations of all items in one offer.
+	pub async fn read_files(&self) -> Result<Option<Vec<PathBuf>>> {
+		self.run(|w, r| {
+			let offer = w.inspect(r)?;
+			let mut budget = w.limit;
+			let mut paths = Vec::new();
+			for item in offer.items() {
+				let result = w.read_one(item, &Format::Files, &mut budget, r);
+				w.check_revision(offer.revision, r)?;
+				if let Some(Value::Files(more)) = result? {
+					paths.extend(more)
+				}
+			}
+			Ok((!paths.is_empty()).then_some(paths))
+		})
+		.await
+	}
+	/// Publish an ordered file list, projecting to native file items where necessary.
+	pub async fn write_files(&self, paths: Vec<PathBuf>) -> Result<()> {
+		if self.capabilities().multiple_items() {
+			self.write_items(
+				paths
+					.into_iter()
+					.map(|p| Item::new().with(Value::Files(vec![p])))
+					.collect(),
+			)
+			.await
+		} else {
+			self.write(Item::new().with(Value::Files(paths))).await
+		}
 	}
 	pub async fn write_text(&self, s: impl Into<String> + Send) -> Result<()> {
 		self.write(Item::new().text(s)).await
