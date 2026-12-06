@@ -1,6 +1,7 @@
 name: Clipboard session contract
 on:
   push:
+    branches: [master]
     paths: ['v1/**', '.github/workflows/session.yml']
   pull_request:
     paths: ['v1/**', '.github/workflows/session.yml']
@@ -8,6 +9,7 @@ on:
 jobs:
   native:
     strategy:
+      fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}

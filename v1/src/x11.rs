@@ -209,14 +209,14 @@ impl Owner {
 				self.subscribed.remove(&e.window);
 			}
 			Some(Event::SelectionClear(_)) => {
-				if self
+				let current_owner = self
 					.conn
 					.get_selection_owner(self.selection)
 					.x()?
 					.reply()
 					.x()?
-					.owner != self.window
-				{
+					.owner;
+				if current_owner != self.window {
 					self.contents.clear()
 				}
 			}
@@ -446,14 +446,14 @@ fn run_owner(
 					.x()?
 					.check()
 					.x()?;
-				if server
+				let current_owner = server
 					.conn
 					.get_selection_owner(server.selection)
 					.x()?
 					.reply()
 					.x()?
-					.owner != owner
-				{
+					.owner;
+				if current_owner != owner {
 					return Err(ClipboardError::Changed(
 						"selection replaced during write".into(),
 					));
