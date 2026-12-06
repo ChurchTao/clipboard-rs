@@ -10,13 +10,12 @@ use objc2_app_kit::{NSPasteboard, NSPasteboardItem};
 use objc2_foundation::{NSArray, NSData, NSString};
 use std::{collections::HashMap, sync::mpsc, time::Duration};
 
-// AppKit shares the general pasteboard type cache across connections in a
-// process. Even querying item.types() concurrently can invalidate that cache.
 struct PublishedUrls {
 	revision: u64,
 	items: HashMap<usize, Vec<u8>>,
 }
 
+// AppKit shares a mutable type cache between sessions and their monitors.
 // The system may withhold file URLs (e.g. a not-yet-created path) from a
 // different process. Preserve the publishing process's own representation
 // for precisely the generation returned by clearContents.

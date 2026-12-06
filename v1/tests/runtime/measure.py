@@ -60,6 +60,10 @@ def stall(client, backend, directory):
 
     with process([client, "stall", backend], directory) as reader:
         wait_marker(reader, directory / "prepared", 20)
+        client_process = psutil.Process(reader.pid)
+        isolated = backend in ("macos", "windows")
+        if isolated:
+            original, = client_process.children()
         with process(owner, directory) as peer:
             wait_marker(peer, directory / "ready", 15)
             proceed(reader)
@@ -76,6 +80,9 @@ def stall(client, backend, directory):
                 watchdog = next((phase for phase in ("followup-read", "followup-write")
                                  if (directory / phase).exists()), "read")
                 print(f"45 s watchdog released the external provider during {watchdog}", flush=True)
+            if isolated and watchdog == "none":
+                replacement, = client_process.children()
+                assert replacement != original and not original.is_running(), "stalled reader was not reaped"
             assert peer.poll() is None, "provider exited before follow-up write and read"
             peer.kill()
             peer.wait(timeout=5)

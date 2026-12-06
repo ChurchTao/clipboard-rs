@@ -36,16 +36,16 @@ pub(super) fn acquire<'a, T>(
 	}
 }
 
-fn unavailable(e: io::Error) -> ClipboardError {
+fn context(e: io::Error) -> ErrorContext {
 	#[cfg(windows)]
 	let backend = Backend::Windows;
 	#[cfg(target_os = "macos")]
 	let backend = Backend::MacOs;
-	ClipboardError::Unavailable(ErrorContext::native(
-		backend,
-		e.raw_os_error().map(i64::from),
-		e,
-	))
+	ErrorContext::native(backend, e.raw_os_error().map(i64::from), e)
+}
+
+fn unavailable(e: io::Error) -> ClipboardError {
+	ClipboardError::Unavailable(context(e))
 }
 
 struct Image {
@@ -131,7 +131,9 @@ fn exchange(
 		4 => Err(ClipboardError::InvalidData(
 			"invalid clipboard memory handle".into(),
 		)),
-		5 => Err(unavailable(io::Error::from_raw_os_error(n as i32))),
+		5 => Err(ClipboardError::Backend(context(
+			io::Error::from_raw_os_error(n as i32),
+		))),
 		_ => {
 			return Err(io::Error::new(
 				io::ErrorKind::InvalidData,
