@@ -61,9 +61,11 @@ def stall(client, backend, directory):
     else:
         owner = [client, "owner", backend]
 
-    with process(owner, directory) as peer:
-        wait_marker(peer, directory / "ready", 15)
-        with process([client, "stall", backend], directory) as reader:
+    with process([client, "stall", backend], directory) as reader:
+        wait_marker(reader, directory / "prepared", 20)
+        with process(owner, directory) as peer:
+            wait_marker(peer, directory / "ready", 15)
+            proceed(reader)
             wait_marker(reader, directory / "armed", 15)
             if backend in ("x11", "wayland"):
                 os.kill(peer.pid, signal.SIGSTOP)
@@ -99,8 +101,21 @@ def summarize_latency(values):
             for key, p in [("p50_ms", .5), ("p99_ms", .99), ("p999_ms", .999), ("max_ms", 1)]}
 
 
+def child_rss(proc):
+    # The native reader is shared by all sessions in this test process.
+    sizes = []
+    for child in proc.children():
+        try:
+            sizes.append(child.memory_info().rss)
+        except psutil.NoSuchProcess:
+            pass
+    return sizes
+
+
 def resources(proc):
-    return {"rss": proc.memory_info().rss, "threads": proc.num_threads(),
+    children = child_rss(proc)
+    return {"rss": proc.memory_info().rss, "children": len(children), "child_rss": sum(children),
+            "threads": proc.num_threads(),
             "handles_or_fds": proc.num_handles() if os.name == "nt" else proc.num_fds()}
 
 
@@ -113,6 +128,7 @@ def load(client, backend, directory, mode):
         proceed(proc)
         wait_marker(proc, directory / "warm", 30)
         rss = [pid.memory_info().rss]
+        combined = [rss[0] + sum(child_rss(pid))]
         proceed(proc)
         started = time.monotonic()
         while not (directory / "done").exists():
@@ -120,17 +136,21 @@ def load(client, backend, directory, mode):
                 raise RuntimeError(f"{mode} stalled or exited: {proc.poll()}")
             time.sleep(.2)
             rss.append(pid.memory_info().rss)
+            combined.append(rss[-1] + sum(child_rss(pid)))
         live = resources(pid)
         rss.append(live["rss"])
+        combined.append(live["rss"] + live["child_rss"])
         proceed(proc)
         wait_marker(proc, directory / "released", 10)
         time.sleep(2)
         released = resources(pid)
+        assert released["children"] == 0, "native reader outlived the last session"
         proceed(proc)
         if proc.wait(timeout=5):
             raise RuntimeError("load probe failed")
     result = {"duration_s": 60 if mode == "load" else 30, "payload_bytes": 65536,
               "rss_samples": len(rss), "rss_bytes": {"start": rss[0], "peak": max(rss), "end": rss[-1]},
+              "combined_rss_bytes": {"start": combined[0], "peak": max(combined), "end": combined[-1]},
               "idle": idle, "live": live, "released": released}
     if mode == "load":
         pairs = list(struct.iter_unpack("<QQ", (directory / "samples.bin").read_bytes()))

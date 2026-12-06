@@ -8,7 +8,8 @@ fn main() {
 		return;
 	}
 	let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-	let source = std::fs::canonicalize("native/reader.c").unwrap();
+	let source = "reader.c";
+	std::fs::copy("native/reader.c", out.join(source)).unwrap();
 	let exe = out.join("clipboard-rs-reader");
 	let compiler = cc::Build::new().cargo_metadata(false).get_compiler();
 	let mut cmd: Command = compiler.to_command();
@@ -16,7 +17,7 @@ fn main() {
 	if compiler.is_like_msvc() {
 		cmd.args(["/nologo", "/O2", "/MT"])
 			.arg(source)
-			.arg(format!("/Fe:{}", exe.with_extension("exe").display()))
+			.arg("/Fe:clipboard-rs-reader.exe")
 			.args(["/link", "user32.lib"]);
 	} else if os == "macos" {
 		cmd.args(["-O2", "-x", "objective-c", "-fobjc-arc"])

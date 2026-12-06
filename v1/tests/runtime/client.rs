@@ -14,10 +14,16 @@ fn wait_for_controller() {
 }
 
 fn stalled_reader(backend: Backend) -> Result<()> {
+	let warm = Options::new().backend(backend).open_blocking()?;
+	warm.write_text("warm")?;
+	assert_eq!(warm.read_text()?.as_deref(), Some("warm"));
 	let cb = Options::new()
 		.backend(backend)
 		.timeout(Duration::from_millis(250))
 		.open_blocking()?;
+	drop(warm);
+	fs::write("prepared", []).unwrap();
+	wait_for_controller();
 	let offer = cb.inspect()?;
 	assert!(offer.items()[0].formats().contains(&Format::Text));
 	fs::write("armed", []).unwrap();
