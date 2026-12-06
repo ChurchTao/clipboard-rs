@@ -39,10 +39,10 @@ xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" "$app"
 bundle=org.clipboard-rs.session-test
 data=$(xcrun simctl get_app_container "$device" "$bundle" data)
-xcrun simctl launch --stderr="$work/stderr" "$device" "$bundle"
+xcrun simctl launch "$device" "$bundle"
 for ((i=0; i<90; i++)); do
     if [[ -f "$data/Documents/result" ]]; then
-        cat "$work/stderr"
+        if [[ -f "$data/Documents/contract.log" ]]; then cat "$data/Documents/contract.log"; fi
         result=$(cat "$data/Documents/result")
         echo "UIKit clipboard contract: $result"
         [[ "$result" == PASS ]]
@@ -50,6 +50,6 @@ for ((i=0; i<90; i++)); do
     fi
     sleep 1
 done
-cat "$work/stderr" >&2
+if [[ -f "$data/Documents/contract.log" ]]; then cat "$data/Documents/contract.log" >&2; fi
 echo "UIKit test application did not finish" >&2
 exit 1

@@ -18,11 +18,14 @@ extern bool background_contract(void);
 - (void)sceneDidBecomeActive:(UIScene *)scene {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
+        NSURL *dir = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory
+                                                          inDomains:NSUserDomainMask].firstObject;
+        NSURL *log = [dir URLByAppendingPathComponent:@"contract.log"];
+        freopen(log.fileSystemRepresentation, "w", stderr);
         bool guarded = main_thread_contract();
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             bool ok = guarded && background_contract();
-            NSURL *dir = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory
-                                                               inDomains:NSUserDomainMask].firstObject;
+            fflush(stderr);
             [(ok ? @"PASS" : @"FAIL") writeToURL:[dir URLByAppendingPathComponent:@"result"]
                                       atomically:YES encoding:NSUTF8StringEncoding error:nil];
         });
