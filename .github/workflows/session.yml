@@ -29,6 +29,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb xauth xclip
-          xvfb-run -a cargo test -- --include-ignored --test-threads=1
+          xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" cargo test -- --include-ignored --test-threads=1
       - if: runner.os == 'Windows'
         run: cargo test -- --include-ignored --test-threads=1

@@ -23,7 +23,7 @@ fn copy_and_read(clipboard: &Clipboard) -> Result<Option<Value>> {
 
 ```sh
 # Linux，需安装 Xvfb、xauth 与 xclip
-xvfb-run -a cargo test -- --include-ignored --test-threads=1
+xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" cargo test -- --include-ignored --test-threads=1
 # Windows，在专用桌面运行
 cargo test -- --include-ignored --test-threads=1
 ```
