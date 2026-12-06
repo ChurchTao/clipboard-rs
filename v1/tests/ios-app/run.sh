@@ -39,17 +39,44 @@ xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" "$app"
 bundle=org.clipboard-rs.session-test
 data=$(xcrun simctl get_app_container "$device" "$bundle" data)
-xcrun simctl launch "$device" "$bundle"
-for ((i=0; i<90; i++)); do
-    if [[ -f "$data/Documents/result" ]]; then
-        if [[ -f "$data/Documents/contract.log" ]]; then cat "$data/Documents/contract.log"; fi
-        result=$(cat "$data/Documents/result")
-        echo "UIKit clipboard contract: $result"
-        [[ "$result" == PASS ]]
-        exit
-    fi
-    sleep 1
+launch=$(xcrun simctl launch "$device" "$bundle")
+pid=${launch##* }
+# The simulator app is a host process. Only signal this particular test executable.
+[[ "$pid" =~ ^[0-9]+$ && "$(ps -p "$pid" -o comm=)" == *"/SessionTest.app/SessionTest" ]]
+wait_marker() {
+    local file=$1
+    for ((i=0; i<90; i++)); do
+        if [[ -f "$data/Documents/$file" ]]; then return; fi
+        if [[ -f "$data/Documents/result" ]] || ! kill -0 "$pid" 2>/dev/null; then break; fi
+        sleep 1
+    done
+    if [[ -f "$data/Documents/contract.log" ]]; then cat "$data/Documents/contract.log" >&2; fi
+    echo "UIKit test did not produce $file" >&2
+    return 1
+}
+wait_marker watching
+for cycle in 1 2; do
+    xcrun simctl launch "$device" com.apple.Preferences
+    wait_marker "background-$cycle"
+    # Freeze after UIKit has backgrounded the scene. Confirm that the same
+    # process is stopped before publishing changes and alive again on return.
+    kill -STOP "$pid"
+    for ((i=0; i<50; i++)); do
+        [[ "$(ps -p "$pid" -o state=)" == *T* ]] && break
+        sleep .1
+    done
+    [[ "$(ps -p "$pid" -o state=)" == *T* ]]
+    for value in first latest; do
+        printf 'clipboard-rs-%s-%s' "$cycle" "$value" | xcrun simctl pbcopy "$device"
+    done
+    [[ ! -e "$data/Documents/observed-$cycle" ]]
+    kill -CONT "$pid"
+    resumed=$(xcrun simctl launch "$device" "$bundle")
+    [[ "${resumed##* }" == "$pid" ]]
+    wait_marker "observed-$cycle"
 done
-if [[ -f "$data/Documents/contract.log" ]]; then cat "$data/Documents/contract.log" >&2; fi
-echo "UIKit test application did not finish" >&2
-exit 1
+wait_marker result
+cat "$data/Documents/contract.log"
+result=$(cat "$data/Documents/result")
+echo "UIKit clipboard contract: $result"
+[[ "$result" == PASS ]]

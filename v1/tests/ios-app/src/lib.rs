@@ -166,3 +166,37 @@ pub unsafe extern "C" fn clipboard_probe_free(result: *mut std::ffi::c_char) {
 		drop(unsafe { std::ffi::CString::from_raw(result) });
 	}
 }
+
+// The simulator harness keeps one subscription through two real scene transitions.
+// Callbacks run on this background thread; the scene delegate verifies UIKit state.
+#[no_mangle]
+pub extern "C" fn lifecycle_contract(
+	ready: extern "C" fn(),
+	observed: extern "C" fn(u64) -> i32,
+) -> bool {
+	catch_unwind(|| {
+		block_on(async {
+			let cb = Options::new()
+				.poll_interval(Duration::from_millis(100))
+				.open()
+				.await
+				.unwrap();
+			let mut sub = cb.subscribe().await.unwrap();
+			ready();
+			let mut last = 0;
+			loop {
+				let change = sub.next().await.unwrap().unwrap();
+				assert!(change.sequence > last);
+				last = change.sequence;
+				match observed(last) {
+					0 | 1 => continue,
+					2 => break,
+					_ => panic!("unexpected background delivery or stale pasteboard generation"),
+				}
+			}
+			sub.cancel_handle().cancel();
+			assert!(sub.next().await.is_none());
+		})
+	})
+	.is_ok()
+}

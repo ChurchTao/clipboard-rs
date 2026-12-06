@@ -45,3 +45,7 @@ block2 = "0.6"
 dispatch2 = "0.3"
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSDictionary","NSError","NSProgress","NSObject","block2"] }
 objc2-ui-kit = { version = "0.3", default-features = false, features = ["std","UIPasteboard","UIApplication","UIResponder"] }
+
+[[example]]
+name = "runtime_acceptance"
+path = "tests/runtime/client.rs"

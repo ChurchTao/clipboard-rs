@@ -13,7 +13,7 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: v1
@@ -36,9 +36,20 @@ jobs:
       - if: runner.os != 'Linux'
         run: cargo test --features image -- --include-ignored --test-threads=1
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install psutil==7.0.0
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" python tests/runtime/measure.py x11
+      - if: runner.os == 'macOS'
+        run: python tests/runtime/measure.py macos
+      - if: runner.os == 'Windows'
+        run: python tests/runtime/measure.py windows
+
   wayland:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: v1
@@ -51,6 +62,12 @@ jobs:
       - run: tests/with-sway.sh cargo test --no-default-features --features wayland,image -- --include-ignored --test-threads=1
 
       - run: tests/with-sway.sh bash -c 'CLIPBOARD_RS_TEST_EXIT_SWAY="$SWAYSOCK" cargo test --no-default-features --features wayland --test session disconnected_wayland_subscription_ends_after_one_error -- --exact'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install psutil==7.0.0
+      - run: tests/with-sway.sh python tests/runtime/measure.py wayland
 
   ios:
     runs-on: macos-15
