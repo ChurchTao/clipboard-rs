@@ -69,13 +69,16 @@ def stall(client, backend, directory):
             proceed(reader)
             watchdog = "none"
             try:
-                reader.wait(timeout=45)
-            except subprocess.TimeoutExpired:
-                watchdog = "recovery" if (directory / "recovering").exists() else "read"
+                wait_marker(reader, directory / "release-provider", 45)
+            except TimeoutError:
+                watchdog = next((phase for phase in ("followup-read", "followup-write")
+                                 if (directory / phase).exists()), "read")
                 print(f"45 s watchdog released the external provider during {watchdog}", flush=True)
-                peer.kill()
-                peer.wait(timeout=5)
-                reader.wait(timeout=20)
+            peer.kill()
+            peer.wait(timeout=5)
+            wait_marker(reader, directory / "release-provider", 15)
+            proceed(reader)
+            reader.wait(timeout=15)
             output = reader.stdout.read().strip()
             print(output, flush=True)
             if reader.returncode:

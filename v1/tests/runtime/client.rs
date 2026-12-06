@@ -36,18 +36,43 @@ fn stalled_reader(backend: Backend) -> Result<()> {
 		"read_ms={:.3} result={result:?}",
 		elapsed.as_secs_f64() * 1000.0
 	);
-	if matches!(backend, Backend::X11 | Backend::Wayland) {
-		assert!(matches!(result, Err(ClipboardError::Timeout(_))));
-		assert!((Duration::from_millis(200)..Duration::from_secs(2)).contains(&elapsed));
-	}
-	fs::write("recovering", []).unwrap();
+	assert!(matches!(result, Err(ClipboardError::Timeout(_))));
+	assert!((Duration::from_millis(200)..Duration::from_secs(2)).contains(&elapsed));
+	fs::write("followup-write", []).unwrap();
 	let start = Instant::now();
-	cb.write_text("recovered")?;
+	let write = cb.write_text("recovered");
+	println!(
+		"followup_write_ms={:.3} result={write:?}",
+		start.elapsed().as_secs_f64() * 1000.0
+	);
+	fs::write("followup-read", []).unwrap();
+	let start = Instant::now();
+	let read = cb.read_text();
+	println!(
+		"followup_read_ms={:.3} result={read:?}",
+		start.elapsed().as_secs_f64() * 1000.0
+	);
+	if write.is_ok() {
+		assert_eq!(read?.as_deref(), Some("recovered"));
+	} else {
+		assert!(matches!(
+			write,
+			Err(ClipboardError::Busy(_) | ClipboardError::Timeout(_))
+		));
+		assert!(matches!(
+			read,
+			Err(ClipboardError::Busy(_) | ClipboardError::Timeout(_))
+		));
+	}
+	fs::write("release-provider", []).unwrap();
+	wait_for_controller();
+	let start = Instant::now();
+	cb.write_text("after exit")?;
 	let write = start.elapsed();
 	let start = Instant::now();
-	assert_eq!(cb.read_text()?.as_deref(), Some("recovered"));
+	assert_eq!(cb.read_text()?.as_deref(), Some("after exit"));
 	println!(
-		"recovery_write_ms={:.3} recovery_read_ms={:.3}",
+		"after_exit_write_ms={:.3} after_exit_read_ms={:.3}",
 		write.as_secs_f64() * 1000.0,
 		start.elapsed().as_secs_f64() * 1000.0
 	);

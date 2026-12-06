@@ -55,22 +55,36 @@ wait_marker() {
     return 1
 }
 wait_marker watching
+xcrun --sdk macosx clang suspend-count.c -o "$work/suspend-count"
 for cycle in 1 2; do
     xcrun simctl launch "$device" com.apple.Preferences
     wait_marker "background-$cycle"
-    # Freeze after UIKit has backgrounded the scene. Confirm that the same
-    # process is stopped before publishing changes and alive again on return.
-    kill -STOP "$pid"
-    for ((i=0; i<50; i++)); do
-        [[ "$(ps -p "$pid" -o state=)" == *T* ]] && break
-        sleep .1
+    # Observe the OS suspend count first. Some simulator runtimes keep the
+    # process runnable; in that case exercise a controlled stop and label it.
+    mode=controlled
+    for ((i=0; i<40; i++)); do
+        count=$("$work/suspend-count" "$pid") || break
+        if ((count > 0)); then mode=system; break; fi
+        sleep .25
     done
-    [[ "$(ps -p "$pid" -o state=)" == *T* ]]
+    if [[ "$mode" == controlled ]]; then
+        kill -STOP "$pid"
+        for ((i=0; i<50; i++)); do
+            [[ "$(ps -p "$pid" -o state=)" == *T* ]] && break
+            sleep .1
+        done
+        [[ "$(ps -p "$pid" -o state=)" == *T* ]]
+    fi
+    echo "LIFECYCLE cycle=$cycle suspension=$mode"
     for value in first latest; do
         printf 'clipboard-rs-%s-%s' "$cycle" "$value" | xcrun simctl pbcopy "$device"
     done
     [[ ! -e "$data/Documents/observed-$cycle" ]]
-    kill -CONT "$pid"
+    if [[ "$mode" == system ]]; then
+        (( $("$work/suspend-count" "$pid") > 0 ))
+    else
+        kill -CONT "$pid"
+    fi
     resumed=$(xcrun simctl launch "$device" "$bundle")
     [[ "${resumed##* }" == "$pid" ]]
     wait_marker "observed-$cycle"

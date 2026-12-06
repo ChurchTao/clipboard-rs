@@ -390,18 +390,25 @@ fn open_driver(options: &Options) -> Result<OpenedDriver> {
 	}
 }
 
+#[derive(Clone, Copy)]
+enum Operation {
+	Read,
+	Update,
+}
+
 impl Clipboard {
 	pub async fn open() -> Result<Self> {
 		Options::new().open().await
 	}
 	async fn run<T: Send + 'static>(
 		&self,
+		kind: Operation,
 		op: impl FnOnce(&mut Worker, &Request<'_>) -> Result<T> + Send + 'static,
 	) -> Result<T> {
 		let (reply, answer) = oneshot::channel();
 		let deadline = Instant::now() + self.0.timeout;
-		// Exactly one side can claim a queued operation. Once native work starts,
-		// its own deadline checks and commit boundary determine the final result.
+		// A queued operation may expire before dispatch. A read can also stop
+		// waiting inside an uninterruptible OS call without abandoning a commit.
 		let pending = Arc::new(AtomicBool::new(true));
 		let queued = pending.clone();
 		let work = async {
@@ -416,6 +423,11 @@ impl Clipboard {
 						cancelled: &|| reply.is_canceled(),
 					};
 					let value = request.check().and_then(|()| op(worker, &request));
+					let value = if matches!(kind, Operation::Read) && Instant::now() >= deadline {
+						Err(timed_out())
+					} else {
+						value
+					};
 					let _ = reply.send(value);
 				}))
 				.await
@@ -424,7 +436,7 @@ impl Clipboard {
 		};
 		let expiry = async {
 			futures_timer::Delay::new(deadline.saturating_duration_since(Instant::now())).await;
-			if pending.swap(false, Ordering::AcqRel) {
+			if pending.swap(false, Ordering::AcqRel) || matches!(kind, Operation::Read) {
 				Err(timed_out())
 			} else {
 				std::future::pending().await
@@ -461,7 +473,7 @@ impl Clipboard {
 	}
 	/// Enumerate items and formats without fetching their payloads.
 	pub async fn inspect(&self) -> Result<Offer> {
-		self.run(|w, r| w.inspect(r)).await
+		self.run(Operation::Read, |w, r| w.inspect(r)).await
 	}
 	/// Read the requested representations of a single item in this session’s offer.
 	pub async fn read_item(
@@ -472,13 +484,16 @@ impl Clipboard {
 	) -> Result<Vec<ReadSlot>> {
 		let offer = offer.clone();
 		let formats = formats.to_vec();
-		self.run(move |w, r| w.read_item(&offer, index, &formats, r))
-			.await
+		self.run(Operation::Read, move |w, r| {
+			w.read_item(&offer, index, &formats, r)
+		})
+		.await
 	}
 	/// Select the first matching item, then read its first available preferred format.
 	pub async fn read_preferred(&self, formats: &[Format]) -> Result<Option<Value>> {
 		let formats = formats.to_vec();
-		self.run(move |w, r| w.preferred(&formats, r)).await
+		self.run(Operation::Read, move |w, r| w.preferred(&formats, r))
+			.await
 	}
 	/// Return the first text representation. An empty string is distinct from absent text.
 	pub async fn read_text(&self) -> Result<Option<String>> {
@@ -492,7 +507,7 @@ impl Clipboard {
 	}
 	/// Collect the ordered file representations of all items in one offer.
 	pub async fn read_files(&self) -> Result<Option<Vec<PathBuf>>> {
-		self.run(|w, r| {
+		self.run(Operation::Read, |w, r| {
 			let offer = w.inspect(r)?;
 			let mut budget = w.limit;
 			let mut paths = Vec::new();
@@ -539,15 +554,19 @@ impl Clipboard {
 				"backend only represents one item".into(),
 			));
 		}
-		self.run(move |w, r| w.write(items, r)).await
+		self.run(Operation::Update, move |w, r| w.write(items, r))
+			.await
 	}
 	pub async fn clear(&self) -> Result<()> {
-		self.run(|w, r| w.driver.replace(vec![], r)).await
+		self.run(Operation::Update, |w, r| w.driver.replace(vec![], r))
+			.await
 	}
 	/// Register for subsequent changes. The subscription is ready when this call returns.
 	pub async fn subscribe(&self) -> Result<Subscription> {
-		self.run(|w, _| w.hub.subscribe(|p| w.driver.monitor(p)))
-			.await
+		self.run(Operation::Update, |w, _| {
+			w.hub.subscribe(|p| w.driver.monitor(p))
+		})
+		.await
 	}
 }
 
