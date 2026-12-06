@@ -74,6 +74,9 @@ impl Windows {
 		})
 	}
 	fn lock(&self, r: &Request<'_>) -> Result<OpenClipboard> {
+		self.counted_lock(r, &mut 0)
+	}
+	fn counted_lock(&self, r: &Request<'_>, retries: &mut usize) -> Result<OpenClipboard> {
 		loop {
 			r.check()?;
 			match OpenClipboard::new_for(self.window.0 as _) {
@@ -85,7 +88,10 @@ impl Windows {
 				{
 					return Err(ClipboardError::Busy(native(e)))
 				}
-				Err(_) => thread::sleep(Duration::from_millis(2)),
+				Err(_) => {
+					*retries += 1;
+					thread::sleep(Duration::from_millis(2));
+				}
 			}
 		}
 	}
@@ -339,13 +345,36 @@ impl Driver for Windows {
 				});
 			}
 		}
-		let _guard = self.lock(r)?;
+		let start = Instant::now();
+		let mut retries = 0;
+		let guard = self.counted_lock(r, &mut retries)?;
+		let acquired = Instant::now();
 		r.check()?;
-		publish(
+		let result = publish(
 			&wire,
 			|| raw::empty().map_err(error),
 			|id, bytes| raw::set_without_clear(id, bytes).map_err(error),
-		)
+		);
+		drop(guard);
+		let released = Instant::now();
+		if std::env::var_os("CLIPBOARD_RS_PROFILE_WRITE").is_some()
+			&& std::path::Path::new("warm").exists()
+		{
+			use std::io::Write;
+			writeln!(
+				std::fs::OpenOptions::new()
+					.create(true)
+					.append(true)
+					.open("win-lock.tsv")
+					.unwrap(),
+				"{} {} {}",
+				retries,
+				(acquired - start).as_nanos(),
+				(released - acquired).as_nanos()
+			)
+			.unwrap();
+		}
+		result
 	}
 	fn monitor(&self, publisher: Publisher) -> Result<MonitorGuard> {
 		let (tx, rx) = mpsc::sync_channel(1);
