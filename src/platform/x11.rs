@@ -325,7 +325,7 @@ impl ClipboardContext {
 		thread::spawn(move || {
 			let res = process_server_req(&ctx_clone);
 			if let Err(e) = res {
-				println!("process_server_req error: {e:?}");
+				log::error!("process_server_req error: {e:?}");
 			}
 		});
 
@@ -404,13 +404,13 @@ fn process_server_req(context: &InnerContext) -> Result<()> {
 		{
 			Event::DestroyNotify(_) => {
 				// This window is being destroyed.
-				println!("Clipboard server window is being destroyed x_x");
+				log::debug!("Clipboard server window is being destroyed");
 				break;
 			}
 			Event::SelectionClear(event) => {
 				// Someone else has new content in the clipboard, so it is
 				// notifying us that we should delete our data now.
-				println!("Somebody else owns the clipboard now");
+				log::debug!("Somebody else owns the clipboard now");
 				if event.selection == atoms.CLIPBOARD {
 					// Clear the clipboard contents
 					context
@@ -431,7 +431,7 @@ fn process_server_req(context: &InnerContext) -> Result<()> {
 				// Considering that this thread is not responsible for reading
 				// clipboard contents, this must come from the clipboard manager
 				// signaling that the data was handed over successfully.
-				println!("Received a `SelectionNotify` from a selection other than the CLIPBOARD_MANAGER. This is unexpected in this thread.");
+				log::warn!("Received a `SelectionNotify` from a selection other than the CLIPBOARD_MANAGER. This is unexpected in this thread.");
 			}
 			_event => {
 				// May be useful for debugging but nothing else really.
