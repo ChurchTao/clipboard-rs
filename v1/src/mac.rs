@@ -19,20 +19,10 @@ struct Publication {
 // The system may withhold file URLs (e.g. a not-yet-created path) from a
 // different process. Preserve the publishing process's own representation
 // for precisely the generation returned by clearContents.
-static BOARD: parking_lot::Mutex<Option<Publication>> = parking_lot::Mutex::new(None);
+static BOARD: parking_lot::FairMutex<Option<Publication>> = parking_lot::FairMutex::new(None);
 
-fn access(r: &Request<'_>) -> Result<parking_lot::MutexGuard<'static, Option<Publication>>> {
-	loop {
-		r.check()?;
-		let wait = r
-			.deadline
-			.saturating_duration_since(Instant::now())
-			.min(Duration::from_millis(50));
-		if let Some(guard) = BOARD.try_lock_for(wait) {
-			r.check()?;
-			return Ok(guard);
-		}
-	}
+fn access(r: &Request<'_>) -> Result<parking_lot::FairMutexGuard<'static, Option<Publication>>> {
+	native_reader::acquire(&BOARD, r)
 }
 
 pub(super) struct Mac {
