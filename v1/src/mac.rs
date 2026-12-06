@@ -111,8 +111,18 @@ impl Driver for Mac {
 			}
 			revision
 		};
-		self.reader
-			.read(revision, index as u64, &target.name, limit, r)
+		loop {
+			let result = self
+				.reader
+				.read(revision, index as u64, &target.name, limit, r);
+			// Two AppKit clients may observe a publication at different times.
+			// Retry only the original generation and never deliver bytes for a
+			// different one. Each attempt uses the caller's original deadline.
+			if !matches!(result, Err(ClipboardError::Changed(_))) || self.revision(r)? != revision {
+				return result;
+			}
+			std::thread::sleep(Duration::from_millis(1));
+		}
 	}
 	fn replace(&mut self, items: Vec<Vec<Payload>>, r: &Request<'_>) -> Result<()> {
 		autoreleasepool(|_| {

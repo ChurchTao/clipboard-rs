@@ -93,8 +93,8 @@ static int read_data(uint64_t revision, uint64_t index, uint64_t limit, const ch
         NSPasteboard *board = NSPasteboard.generalPasteboard;
         if ((uint64_t)board.changeCount != revision) return respond(CHANGED, 0, NULL);
         NSArray<NSPasteboardItem *> *items = board.pasteboardItems;
-        if (index >= items.count) return respond(MISSING, 0, NULL);
-        NSData *data = [items[(NSUInteger)index] dataForType:[NSString stringWithUTF8String:name]];
+        NSData *data = index < items.count ?
+            [items[(NSUInteger)index] dataForType:[NSString stringWithUTF8String:name]] : nil;
         if ((uint64_t)board.changeCount != revision) return respond(CHANGED, 0, NULL);
         if (!data) return respond(MISSING, 0, NULL);
         if (data.length > limit) return respond(TOO_LARGE, 0, NULL);
