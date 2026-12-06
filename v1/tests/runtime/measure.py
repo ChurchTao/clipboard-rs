@@ -91,28 +91,55 @@ def summarize_latency(values):
             for key, p in [("p50_ms", .5), ("p99_ms", .99), ("p999_ms", .999), ("max_ms", 1)]}
 
 
-def load(client, backend, directory):
-    with process([client, "load", backend], directory) as proc:
-        wait_marker(proc, directory / "warm", 30)
+def resources(proc):
+    return {"rss": proc.memory_info().rss, "threads": proc.num_threads(),
+            "handles_or_fds": proc.num_handles() if os.name == "nt" else proc.num_fds()}
+
+
+def load(client, backend, directory, mode):
+    directory.mkdir()
+    with process([client, mode, backend], directory) as proc:
+        wait_marker(proc, directory / "idle", 10)
         pid = psutil.Process(proc.pid)
+        idle = resources(pid)
+        proceed(proc)
+        wait_marker(proc, directory / "warm", 30)
         rss = [pid.memory_info().rss]
         proceed(proc)
         started = time.monotonic()
         while not (directory / "done").exists():
             if time.monotonic() - started > 90 or proc.poll() is not None:
-                raise RuntimeError(f"load probe stalled or exited: {proc.poll()}")
+                raise RuntimeError(f"{mode} stalled or exited: {proc.poll()}")
             time.sleep(.2)
             rss.append(pid.memory_info().rss)
-        rss.append(pid.memory_info().rss)
+        live = resources(pid)
+        rss.append(live["rss"])
+        proceed(proc)
+        wait_marker(proc, directory / "released", 10)
+        time.sleep(2)
+        released = resources(pid)
         proceed(proc)
         if proc.wait(timeout=5):
             raise RuntimeError("load probe failed")
-    pairs = list(struct.iter_unpack("<QQ", (directory / "samples.bin").read_bytes()))
-    assert len(pairs) >= 1000, "too few completed round trips for p99.9"
-    return {"round_trips": len(pairs), "duration_s": 60, "payload_bytes": 65536,
-            "rss_samples": len(rss), "rss_bytes": {"start": rss[0], "peak": max(rss), "end": rss[-1]},
-            "write": summarize_latency([w for w, _ in pairs]),
-            "read": summarize_latency([r for _, r in pairs])}
+    result = {"duration_s": 60 if mode == "load" else 30, "payload_bytes": 65536,
+              "rss_samples": len(rss), "rss_bytes": {"start": rss[0], "peak": max(rss), "end": rss[-1]},
+              "idle": idle, "live": live, "released": released}
+    if mode == "load":
+        pairs = list(struct.iter_unpack("<QQ", (directory / "samples.bin").read_bytes()))
+        assert len(pairs) >= 1000, "too few completed round trips for p99.9"
+        result.update(round_trips=len(pairs), write=summarize_latency([w for w, _ in pairs]),
+                      read=summarize_latency([r for _, r in pairs]))
+    else:
+        for name, lanes in [("write", [0]), ("read", [1, 2, 3])]:
+            durations = []
+            outcomes = dict.fromkeys(["ok", "missing", "changed", "busy", "timeout"], 0)
+            for lane in lanes:
+                for status, ns in struct.iter_unpack("<BQ", (directory / f"lane-{lane}").read_bytes()):
+                    outcomes[list(outcomes)[status]] += 1
+                    durations.append(ns)
+            assert outcomes["ok"] > 0, f"no successful {name}"
+            result[name] = {**summarize_latency(durations), "outcomes": outcomes}
+    return result
 
 
 def main():
@@ -131,7 +158,8 @@ def main():
         directory = Path(path)
         result = {"backend": args.backend, "platform": platform.platform(),
                   "arch": platform.machine(), "rust": subprocess.check_output(["rustc", "-V"], text=True).strip(),
-                  "stall": stall(client, args.backend, directory), "load": load(client, args.backend, directory)}
+                  "stall": stall(client, args.backend, directory),
+                  **{mode: load(client, args.backend, directory / mode, mode) for mode in ["load", "contended"]}}
         print("RUNTIME_RESULT " + json.dumps(result), flush=True)
 
 

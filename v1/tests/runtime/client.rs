@@ -3,6 +3,8 @@ use clipboard_rs::{blocking::Clipboard, Backend, ClipboardError, Format, Options
 use std::{
 	env, fs,
 	io::{self, BufWriter, Write},
+	sync::Barrier,
+	thread,
 	time::{Duration, Instant},
 };
 
@@ -93,6 +95,77 @@ fn sustained(backend: Backend) -> Result<()> {
 	Ok(())
 }
 
+// Three independent readers race one writer. Record outcomes as well as latency;
+// a checked offer may legitimately change between inspection and delivery.
+fn contended(backend: Backend) -> Result<()> {
+	let sessions = (0..4)
+		.map(|_| Options::new().backend(backend).open_blocking())
+		.collect::<Result<Vec<_>>>()?;
+	let payloads = ["a".repeat(65536), "b".repeat(65536)];
+	sessions[0].write_text(&payloads[0])?;
+	for (measure, seconds) in [(false, 5), (true, 30)] {
+		if measure {
+			fs::write("warm", []).unwrap();
+			wait_for_controller();
+		}
+		let barrier = Barrier::new(4);
+		let run = |lane: usize| -> Result<()> {
+			let mut log = BufWriter::new(fs::File::create(format!("lane-{lane}")).unwrap());
+			let cb = &sessions[lane];
+			barrier.wait();
+			let start = Instant::now();
+			let mut n = 0usize;
+			while start.elapsed() < Duration::from_secs(seconds) {
+				let before = Instant::now();
+				let (elapsed, result) = if lane == 0 {
+					let write = cb.write_text(&payloads[n % 2]);
+					(before.elapsed(), write.map(|()| true))
+				} else {
+					let read = cb.read_text();
+					let elapsed = before.elapsed();
+					(
+						elapsed,
+						read.map(|value| {
+							if let Some(text) = &value {
+								assert!(payloads.contains(text), "invalid concurrent payload");
+							}
+							value.is_some()
+						}),
+					)
+				};
+				let status = match result {
+					Ok(true) => 0,
+					Ok(false) => 1,
+					Err(ClipboardError::Changed(_)) => 2,
+					Err(ClipboardError::Busy(_)) => 3,
+					Err(ClipboardError::Timeout(_)) => 4,
+					Err(e) => return Err(e),
+				};
+				if measure {
+					log.write_all(&[status]).unwrap();
+					log.write_all(&(elapsed.as_nanos() as u64).to_le_bytes())
+						.unwrap();
+				}
+				n += 1;
+				if lane == 0 {
+					thread::sleep(Duration::from_millis(2));
+				}
+			}
+			Ok(())
+		};
+		thread::scope(|scope| {
+			let tasks: Vec<_> = (0..4).map(|lane| scope.spawn(move || run(lane))).collect();
+			for task in tasks {
+				task.join().unwrap()?;
+			}
+			Ok::<_, ClipboardError>(())
+		})?;
+	}
+	fs::write("done", []).unwrap();
+	wait_for_controller();
+	Ok(())
+}
+
 fn main() -> Result<()> {
 	let args: Vec<_> = env::args().collect();
 	let backend = match args[2].as_str() {
@@ -111,7 +184,18 @@ fn main() -> Result<()> {
 			Ok(())
 		}
 		"stall" => stalled_reader(backend),
-		"load" => sustained(backend),
+		mode @ ("load" | "contended") => {
+			fs::write("idle", []).unwrap();
+			wait_for_controller();
+			if mode == "load" {
+				sustained(backend)?;
+			} else {
+				contended(backend)?;
+			}
+			fs::write("released", []).unwrap();
+			wait_for_controller();
+			Ok(())
+		}
 		_ => panic!("unknown probe"),
 	}
 }
