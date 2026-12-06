@@ -372,7 +372,7 @@ fn open_driver(options: &Options) -> Result<OpenedDriver> {
 		)),
 		#[cfg(target_os = "macos")]
 		Backend::MacOs | Backend::Auto if options.selection == Selection::Clipboard => Ok((
-			Box::new(mac::Mac::open(options)),
+			Box::new(mac::Mac::open(options)?),
 			Backend::MacOs,
 			WatchSupport::Polling,
 		)),

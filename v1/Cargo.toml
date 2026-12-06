@@ -38,6 +38,7 @@ objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString", "NSData", "NSEnumerator"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+parking_lot = "0.12"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard", "NSPasteboardItem"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]

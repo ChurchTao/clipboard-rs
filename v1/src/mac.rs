@@ -10,23 +10,49 @@ use objc2_app_kit::{NSPasteboard, NSPasteboardItem};
 use objc2_foundation::{NSArray, NSData, NSString};
 use std::{collections::HashMap, sync::mpsc, time::Duration};
 
-pub(super) struct Mac {
-	board: Retained<NSPasteboard>,
-	interval: Duration,
-}
-impl Mac {
-	pub fn open(o: &Options) -> Self {
-		Self {
-			board: NSPasteboard::generalPasteboard(),
-			interval: o.poll_interval,
+// AppKit shares the general pasteboard type cache across connections in a
+// process. Even querying item.types() concurrently can invalidate that cache.
+static BOARD: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+
+fn access(r: &Request<'_>) -> Result<parking_lot::MutexGuard<'static, ()>> {
+	loop {
+		r.check()?;
+		let wait = r
+			.deadline
+			.saturating_duration_since(Instant::now())
+			.min(Duration::from_millis(50));
+		if let Some(guard) = BOARD.try_lock_for(wait) {
+			r.check()?;
+			return Ok(guard);
 		}
 	}
 }
+
+pub(super) struct Mac {
+	board: Retained<NSPasteboard>,
+	interval: Duration,
+	timeout: Duration,
+}
+impl Mac {
+	pub fn open(o: &Options) -> Result<Self> {
+		let _guard = access(&Request {
+			deadline: Instant::now() + o.timeout,
+			cancelled: &|| false,
+		})?;
+		Ok(Self {
+			board: NSPasteboard::generalPasteboard(),
+			interval: o.poll_interval,
+			timeout: o.timeout,
+		})
+	}
+}
 impl Driver for Mac {
-	fn revision(&self, _: &Request<'_>) -> Result<u64> {
+	fn revision(&self, r: &Request<'_>) -> Result<u64> {
+		let _guard = access(r)?;
 		Ok(self.board.changeCount() as u64)
 	}
-	fn targets(&self, _: &Request<'_>) -> Result<Vec<Vec<Target>>> {
+	fn targets(&self, r: &Request<'_>) -> Result<Vec<Vec<Target>>> {
+		let _guard = access(r)?;
 		autoreleasepool(|_| {
 			let mut groups = Vec::new();
 			if let Some(items) = self.board.pasteboardItems() {
@@ -55,6 +81,7 @@ impl Driver for Mac {
 		limit: usize,
 		r: &Request<'_>,
 	) -> Result<Option<Vec<u8>>> {
+		let _guard = access(r)?;
 		autoreleasepool(|_| {
 			let Some(items) = self.board.pasteboardItems() else {
 				return Ok(None);
@@ -101,7 +128,7 @@ impl Driver for Mac {
 				objects.push(ProtocolObject::from_retained(item));
 			}
 			let objects = NSArray::from_retained_slice(&objects);
-			r.check()?;
+			let _guard = access(r)?;
 			self.board.clearContents();
 			if !objects.is_empty() && !self.board.writeObjects(&objects) {
 				return Err(ClipboardError::PartialWrite {
@@ -113,18 +140,22 @@ impl Driver for Mac {
 		})
 	}
 	fn monitor(&self, publisher: Publisher) -> Result<MonitorGuard> {
-		let mut last = self.board.changeCount();
+		let mut last = self.revision(&Request {
+			deadline: Instant::now() + self.timeout,
+			cancelled: &|| false,
+		})?;
 		let interval = self.interval;
 		let (stop, rx) = mpsc::channel::<()>();
-		let name = self.board.name().to_string();
 		std::thread::Builder::new()
 			.name("clipboard-pasteboard-watch".into())
 			.spawn(move || {
-				let board = autoreleasepool(|_| {
-					NSPasteboard::pasteboardWithName(&NSString::from_str(&name))
-				});
 				while let Err(mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(interval) {
-					let next = autoreleasepool(|_| board.changeCount());
+					let Some(guard) = BOARD.try_lock() else {
+						continue;
+					};
+					let next =
+						autoreleasepool(|_| NSPasteboard::generalPasteboard().changeCount() as u64);
+					drop(guard);
 					if next != last {
 						last = next;
 						publisher.notify()
