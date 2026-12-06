@@ -43,4 +43,4 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 [target.'cfg(target_os = "ios")'.dependencies]
 dispatch2 = "0.3"
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSDictionary","NSIndexSet","NSObject"] }
-objc2-ui-kit = { version = "0.3", default-features = false, features = ["std","UIPasteboard","UIApplication"] }
+objc2-ui-kit = { version = "0.3", default-features = false, features = ["std","UIPasteboard","UIApplication","UIResponder"] }

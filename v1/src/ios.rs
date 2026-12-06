@@ -25,6 +25,14 @@ impl Ios {
 		DispatchTime::try_from(o.poll_interval).map_err(|_| {
 			ClipboardError::InvalidInput("polling interval exceeds dispatch timer range".into())
 		})?;
+		on_main(
+			&Request {
+				deadline: Instant::now() + o.timeout,
+				cancelled: &|| false,
+			},
+			false,
+			|_| Ok(()),
+		)?;
 		Ok(Self {
 			timeout: o.timeout,
 			interval: o.poll_interval,
@@ -182,6 +190,7 @@ impl Driver for Ios {
 			}
 			prepared.push(values);
 		}
+		let deadline = r.deadline;
 		on_main(r, true, move |board| {
 			let mut objects = Vec::with_capacity(prepared.len());
 			for item in prepared {
@@ -198,7 +207,11 @@ impl Driver for Ios {
 			}
 			// Every key is a UTI and every value an NSData. setItems replaces
 			// the entire ordered array in one call on the application main queue.
-			unsafe { board.setItems(&NSArray::from_retained_slice(&objects)) };
+			let items = NSArray::from_retained_slice(&objects);
+			if Instant::now() >= deadline {
+				return Err(timed_out());
+			}
+			unsafe { board.setItems(&items) };
 			Ok(())
 		})
 	}

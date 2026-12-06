@@ -1,15 +1,16 @@
 # clipboard-rs 1.0 alpha
 
-本目录是 [RFC 0001](../docs/rfcs/0001-clipboard-api.zh-CN.md) 的桌面后端实现。它与仓库根目录的 0.3.x 独立构建。在下游项目的 Cargo.toml 中将 `clipboard-rs` 的 `path` 指向此目录即可使用。
+本目录是 [RFC 0001](../docs/rfcs/0001-clipboard-api.zh-CN.md) 的会话 API 实现。它与仓库根目录的 0.3.x 独立构建。在下游项目的 Cargo.toml 中将 `clipboard-rs` 的 `path` 指向此目录即可使用。
 
-Windows、macOS、X11 和 Wayland 共用同步与异步 API。单个 `Item` 可以同时提交文本、HTML 片段、RTF、PNG 和原生字节。`inspect()` 枚举项及其表示，`read_item()` 读取指定项，`read_preferred()` 先选首个匹配项，再按调用方偏好选格式。`read_files()`、`write_files(Vec<PathBuf>)` 按顺序读写本地绝对路径。macOS 将多个文件展开为多个项，单个文件也可以与文本和图像放在同一项。
+Windows、macOS、X11、Wayland 和 iOS 共用同步与异步 API。单个 `Item` 可以同时提交文本、HTML 片段、RTF、PNG 和原生字节。`inspect()` 枚举项及其表示，`read_item()` 读取指定项，`read_preferred()` 先选首个匹配项，再按调用方偏好选格式。`read_files()`、`write_files(Vec<PathBuf>)` 按顺序读写本地绝对路径。macOS 和 iOS 将多个文件展开为多个项，单个文件也可以与文本和图像放在同一项。
 
-启用可选的 `image` feature 后，通过 `Value::Rgba8(image::RgbaImage)` 写入紧密排列、非预乘 alpha 的 RGBA，通过 `Format::Rgba8` 读取像素。Windows 发布 DIBV5，macOS 发布 TIFF，X11 与 Wayland 发布 BMP。读取也支持从 PNG 转换，`Format::Png` 始终返回已有的 PNG 原字节。
+启用可选的 `image` feature 后，通过 `Value::Rgba8(image::RgbaImage)` 写入紧密排列、非预乘 alpha 的 RGBA，通过 `Format::Rgba8` 读取像素。Windows 发布 DIBV5，macOS 和 iOS 发布 TIFF，X11 与 Wayland 发布 BMP。读取也支持从 PNG 转换，`Format::Png` 始终返回已有的 PNG 原字节。
 
 | 后端 | 内容与所有权 | 监听与一致性 |
 | --- | --- | --- |
 | Windows | 单项，系统持有提交的数据 | 系统消息，有有效序列号时为 `Checked` |
 | macOS | `write_items` 一次写入多项，系统保留各项的表示与顺序 | 按 `poll_interval` 观察 `changeCount`，默认 500 ms，offer 为 `Checked` |
+| iOS | UIPasteboard 一次提交有序的 items，各项保留独立表示 | 前台轮询 changeCount，offer 为 Checked。主线程上的同步 I/O 返回 WouldBlock |
 | X11 | 每个 selection 单项，会话持续响应其他进程的请求 | 支持 XFixes 时使用事件，owner 窗口检查为 `BestEffort` |
 | Wayland | 每个 seat 的 selection 单项，会话通过 data-control 提供数据 | selection 事件产生新修订，offer 为 `Checked`。Primary 在绑定时探测 |
 
@@ -25,6 +26,8 @@ fn copy_and_read(clipboard: &Clipboard) -> Result<Option<Value>> {
 
 异步应用使用 `clipboard_rs::Clipboard`，在相同 I/O 方法后使用 `.await`。同步订阅实现 `Iterator`，异步订阅实现 `Stream`。二者均可用 `subscription.cancel_handle().cancel()` 从其他线程唤醒并终止单个订阅。
 
+iOS 可在主线程使用异步接口，后台线程也可以使用同步接口。读取其他应用的内容时可能出现系统粘贴授权提示。UIKit 对已枚举的类型返回空数据对象且没有给出原因时，读取返回 Unavailable。
+
 应用私有格式使用平台原生名称。例如 macOS 上可用 UTI `org.example.clipboard`，Wayland 上可用 MIME 类型 `application/x-example`。
 
 X11 和 Wayland 上要保留至少一个会话句柄，让其他进程可以粘贴。Linux 默认启用 `x11` 和 `wayland`，可分别关闭。在 Wayland 桌面优先使用 ext-data-control，也支持 wlr-data-control。使用 `Options::new().backend(Backend::Wayland).seat("seat0")` 可以绑定指定 seat，后续读、写、清空和监听都作用于该 seat。
@@ -35,9 +38,11 @@ X11 和 Wayland 上要保留至少一个会话句柄，让其他进程可以粘�
 
 ```sh
 # Linux，需安装 Xvfb、xauth 与 xclip
-xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" cargo test --no-default-features --features x11 -- --include-ignored --test-threads=1
+xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" cargo test --no-default-features --features x11,image -- --include-ignored --test-threads=1
 # Linux，需安装 sway、swaymsg 与 wl-clipboard，以普通用户运行
-tests/with-sway.sh cargo test --no-default-features --features wayland -- --include-ignored --test-threads=1
+tests/with-sway.sh cargo test --no-default-features --features wayland,image -- --include-ignored --test-threads=1
+# iOS，需 Apple Silicon、Xcode 和已安装的 iPhone 模拟器运行时
+tests/ios-app/run.sh
 # Windows 或 macOS，在专用桌面运行
-cargo test -- --include-ignored --test-threads=1
+cargo test --features image -- --include-ignored --test-threads=1
 ```
