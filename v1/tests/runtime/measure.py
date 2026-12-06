@@ -86,8 +86,6 @@ def stall(client, backend, directory):
             print(output, flush=True)
             if reader.returncode:
                 raise RuntimeError(f"reader exit {reader.returncode}")
-            if backend in ("macos", "windows"):
-                assert (directory / "requested").exists(), "native render callback did not run"
             assert watchdog == "none", f"operation needed provider termination during {watchdog}"
             return {"result": output.splitlines(), "deadline_ms": 250, "watchdog": watchdog}
 

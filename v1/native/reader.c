@@ -73,7 +73,6 @@ static int read_data(uint64_t revision, uint64_t format, uint64_t limit, const c
 }
 #else
 #import <AppKit/AppKit.h>
-#import <ApplicationServices/ApplicationServices.h>
 #include <dispatch/dispatch.h>
 #include <unistd.h>
 
@@ -93,28 +92,9 @@ static int read_data(uint64_t revision, uint64_t index, uint64_t limit, const ch
     @autoreleasepool {
         NSPasteboard *board = NSPasteboard.generalPasteboard;
         if ((uint64_t)board.changeCount != revision) return respond(CHANGED, 0, NULL);
-        NSData *data;
-        if (strcmp(name, "public.file-url") == 0) {
-            // Read the published URL bytes, including references to files that
-            // have not been created. AppKit can filter representations when
-            // handing file URLs to another process.
-            PasteboardRef pasteboard = NULL;
-            PasteboardItemID item = NULL;
-            CFDataRef bytes = NULL;
-            OSStatus err = PasteboardCreate(kPasteboardClipboard, &pasteboard);
-            if (err == noErr) {
-                PasteboardSynchronize(pasteboard);
-                err = PasteboardGetItemIdentifier(pasteboard, index + 1, &item);
-                if (err == noErr)
-                    err = PasteboardCopyItemFlavorData(pasteboard, item, CFSTR("public.file-url"), &bytes);
-                CFRelease(pasteboard);
-            }
-            data = CFBridgingRelease(bytes);
-        } else {
-            NSArray<NSPasteboardItem *> *items = board.pasteboardItems;
-            if (index >= items.count) return respond(MISSING, 0, NULL);
-            data = [items[(NSUInteger)index] dataForType:[NSString stringWithUTF8String:name]];
-        }
+        NSArray<NSPasteboardItem *> *items = board.pasteboardItems;
+        if (index >= items.count) return respond(MISSING, 0, NULL);
+        NSData *data = [items[(NSUInteger)index] dataForType:[NSString stringWithUTF8String:name]];
         if ((uint64_t)board.changeCount != revision) return respond(CHANGED, 0, NULL);
         if (!data) return respond(MISSING, 0, NULL);
         if (data.length > limit) return respond(TOO_LARGE, 0, NULL);

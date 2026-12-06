@@ -44,6 +44,12 @@ fn stalled_reader(backend: Backend) -> Result<()> {
 	);
 	assert!(matches!(result, Err(ClipboardError::Timeout(_))));
 	assert!((Duration::from_millis(200)..Duration::from_secs(2)).contains(&elapsed));
+	if matches!(backend, Backend::Windows | Backend::MacOs) {
+		assert!(
+			std::path::Path::new("requested").exists(),
+			"native render callback did not run before the timed-out read returned"
+		);
+	}
 	fs::write("followup-write", []).unwrap();
 	let start = Instant::now();
 	let write = cb.write_text("recovered");

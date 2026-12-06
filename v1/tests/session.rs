@@ -526,6 +526,32 @@ fn ordered_file_projection_and_invalid_inputs() {
 	assert_eq!(sync.read_files().unwrap(), None);
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires a dedicated pasteboard"]
+fn reads_file_url_from_another_process() {
+	const FILE: &str = "CLIPBOARD_RS_TEST_FILE_URL";
+	let cb = blocking::Clipboard::open().unwrap();
+	if let Some(path) = std::env::var_os(FILE) {
+		assert_eq!(cb.read_files().unwrap(), Some(vec![path.into()]));
+		return;
+	}
+	let dir = tempfile::tempdir().unwrap();
+	let path = dir.path().join("file # 汉字.txt");
+	std::fs::write(&path, b"").unwrap();
+	cb.write_files(vec![path.clone()]).unwrap();
+	assert!(Command::new(std::env::current_exe().unwrap())
+		.args([
+			"reads_file_url_from_another_process",
+			"--exact",
+			"--ignored"
+		])
+		.env(FILE, path)
+		.status()
+		.unwrap()
+		.success());
+}
+
 #[cfg(feature = "image")]
 #[test]
 #[ignore = "requires a dedicated system clipboard"]
