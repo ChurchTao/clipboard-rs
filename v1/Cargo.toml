@@ -41,6 +41,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard", "NSPasteboardItem"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
+block2 = "0.6"
 dispatch2 = "0.3"
-objc2-foundation = { version = "0.3", default-features = false, features = ["NSDictionary","NSIndexSet","NSObject"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSDictionary","NSError","NSProgress","NSObject","block2"] }
 objc2-ui-kit = { version = "0.3", default-features = false, features = ["std","UIPasteboard","UIApplication","UIResponder"] }

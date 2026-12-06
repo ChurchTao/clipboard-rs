@@ -2,13 +2,14 @@ use crate::{
 	apple::{portable, type_name},
 	*,
 };
+use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchTime};
 use objc2::{
 	rc::{autoreleasepool, Retained},
 	runtime::AnyObject,
 	MainThreadMarker,
 };
-use objc2_foundation::{NSArray, NSData, NSDictionary, NSIndexSet, NSString};
+use objc2_foundation::{NSArray, NSData, NSDictionary, NSError, NSProgress, NSString};
 use objc2_ui_kit::{UIApplication, UIApplicationState, UIPasteboard};
 use std::{
 	collections::BTreeMap,
@@ -88,6 +89,27 @@ fn foreground_count(board: &UIPasteboard) -> Option<i64> {
 	(app.applicationState() == UIApplicationState::Active)
 		.then(|| unsafe { board.changeCount() } as i64)
 }
+// Progress may arrive after the waiting Rust future has already been dropped.
+struct Transfer(Option<Retained<NSProgress>>);
+impl Drop for Transfer {
+	fn drop(&mut self) {
+		if let Some(progress) = &self.0 {
+			progress.cancel()
+		}
+	}
+}
+fn provider_error(e: &NSError) -> ClipboardError {
+	let domain = e.domain().to_string();
+	let code = e.code() as i64;
+	let reason = std::io::Error::other(format!("{domain} ({code}): {}", e.localizedDescription()));
+	let context = ErrorContext::native(Backend::Ios, Some(code), reason);
+	match (domain.as_str(), code) {
+		("NSCocoaErrorDomain", 257) | ("NSPOSIXErrorDomain", 1 | 13) => {
+			ClipboardError::PermissionDenied(context)
+		}
+		_ => ClipboardError::Backend(context),
+	}
+}
 struct Monitor {
 	publisher: Publisher,
 	interval: Duration,
@@ -156,21 +178,54 @@ impl Driver for Ios {
 		r: &Request<'_>,
 	) -> Result<Option<Vec<u8>>> {
 		let name = target.name.clone();
-		on_main(r, false, move |board| {
-			let indices = NSIndexSet::indexSetWithIndex(index);
-			let data = board
-				.dataForPasteboardType_inItemSet(&NSString::from_str(&name), Some(&indices))
-				.and_then(|a| a.firstObject())
-				.ok_or_else(|| {
-					ClipboardError::Unavailable(
-						"UIKit withheld data for an advertised pasteboard type".into(),
-					)
-				})?;
-			if data.len() > limit {
-				return Err(too_large());
+		let (reply, answer) = mpsc::channel();
+		let mut transfer = on_main(r, false, move |board| {
+			// Access UIKit's non-atomic provider array exclusively on the main queue.
+			let providers = unsafe { board.itemProviders() };
+			if index >= providers.len() {
+				return Err(ClipboardError::Unavailable(
+					"UIKit withheld the advertised pasteboard item".into(),
+				));
 			}
-			Ok(Some(data.to_vec()))
-		})
+			let provider = providers.objectAtIndex(index);
+			let done = RcBlock::new(move |data: *mut NSData, error: *mut NSError| {
+				// Foundation retains both optional arguments for the duration of this callback.
+				let result = if let Some(e) = unsafe { error.as_ref() } {
+					Err(provider_error(e))
+				} else if let Some(d) = unsafe { data.as_ref() } {
+					if d.len() > limit {
+						Err(too_large())
+					} else {
+						Ok(Some(d.to_vec()))
+					}
+				} else {
+					Err(ClipboardError::Unavailable(
+						"pasteboard provider returned no data".into(),
+					))
+				};
+				let _ = reply.send(result);
+			});
+			// The copied completion block captures only a Send channel and the byte limit.
+			Ok(Transfer(Some(unsafe {
+				provider.loadDataRepresentationForTypeIdentifier_completionHandler(
+					&NSString::from_str(&name),
+					&done,
+				)
+			})))
+		})?;
+		loop {
+			r.check()?;
+			match answer.recv_timeout(
+				Duration::from_millis(20).min(r.deadline.saturating_duration_since(Instant::now())),
+			) {
+				Ok(result) => {
+					transfer.0.take();
+					return result;
+				}
+				Err(mpsc::RecvTimeoutError::Timeout) => (),
+				Err(mpsc::RecvTimeoutError::Disconnected) => return Err(closed()),
+			}
+		}
 	}
 	fn replace(&mut self, items: Vec<Vec<Payload>>, r: &Request<'_>) -> Result<()> {
 		let mut prepared = Vec::with_capacity(items.len());
@@ -198,7 +253,7 @@ impl Driver for Ios {
 				let mut data = Vec::with_capacity(item.len());
 				for (name, bytes) in item {
 					keys.push(NSString::from_str(&name));
-					data.push(Retained::into_super(NSData::with_bytes(&bytes)).into_super());
+					data.push(NSData::from_vec(bytes).into_super().into_super());
 				}
 				let refs = keys.iter().map(|k| &**k).collect::<Vec<_>>();
 				objects.push(NSDictionary::<NSString, AnyObject>::from_retained_objects(
