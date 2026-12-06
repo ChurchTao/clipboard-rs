@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.3.6 (2026-12-06) [released]
+
+- Update the Windows backend to depend on `windows` 0.62. [#88](https://github.com/ChurchTao/clipboard-rs/pull/88)
+- Route clipboard diagnostics through the `log` crate so applications can control their output. [#89](https://github.com/ChurchTao/clipboard-rs/pull/89)
+
 ## v0.3.4 (2026-04-02) [released]
 
 - Fix: Convert HTML to Windows CF_HTML format when setting multiple clipboard contents, fixing malformed HTML data in `set(Vec<ClipboardContent>)` on Windows [#80](https://github.com/ChurchTao/clipboard-rs/issues/80)
