@@ -113,11 +113,7 @@ fn exchange(
 		job.limit as u64,
 		job.name.len() as u64,
 	];
-	let mut request = [0; 32];
-	for (chunk, field) in request.chunks_exact_mut(8).zip(fields) {
-		chunk.copy_from_slice(&field.to_le_bytes());
-	}
-	input.write_all(&request)?;
+	input.write_all(fields.map(u64::to_le_bytes).as_flattened())?;
 	input.write_all(job.name.as_bytes())?;
 	let mut header = [0; 16];
 	output.read_exact(&mut header)?;
