@@ -23,6 +23,8 @@ fn copy_and_read(clipboard: &Clipboard) -> Result<Option<Value>> {
 
 异步应用使用 `clipboard_rs::Clipboard`，在相同 I/O 方法后使用 `.await`。同步订阅实现 `Iterator`，异步订阅实现 `Stream`。二者均可用 `subscription.cancel_handle().cancel()` 从其他线程唤醒并终止单个订阅。
 
+应用私有格式使用平台原生名称。例如 macOS 上可用 UTI `org.example.clipboard`，Wayland 上可用 MIME 类型 `application/x-example`。
+
 X11 和 Wayland 上要保留至少一个会话句柄，让其他进程可以粘贴。Linux 默认启用 `x11` 和 `wayland`，可分别关闭。在 Wayland 桌面优先使用 ext-data-control，也支持 wlr-data-control。使用 `Options::new().backend(Backend::Wayland).seat("seat0")` 可以绑定指定 seat，后续读、写、清空和监听都作用于该 seat。
 
 ## 验证

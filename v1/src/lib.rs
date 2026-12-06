@@ -409,6 +409,15 @@ impl Clipboard {
 		&self.0.caps
 	}
 	pub fn named_format(&self, name: &str) -> Result<NativeFormat> {
+		if self.capabilities().backend() == Backend::MacOs
+			&& name
+				.bytes()
+				.any(|b| b.is_ascii() && !(b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-')))
+		{
+			return Err(ClipboardError::InvalidInput(
+				"expected a macOS uniform type identifier".into(),
+			));
+		}
 		let too_long = match self.capabilities().backend() {
 			Backend::Windows => name.encode_utf16().count() > 255,
 			Backend::Wayland => name.len() > 4083,

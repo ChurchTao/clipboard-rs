@@ -13,7 +13,10 @@ use std::{process::Command, sync::mpsc, thread, time::Duration};
 
 const TEXT: &str = "复制 Rust 🦀";
 const HTML: &str = "<b>复制 Rust 🦀</b>";
-const MIME: &str = "application/x-clipboard-rs-test";
+#[cfg(target_os = "macos")]
+const NATIVE_TYPE: &str = "org.clipboard-rs.test";
+#[cfg(not(target_os = "macos"))]
+const NATIVE_TYPE: &str = "application/x-clipboard-rs-test";
 const PNG: &[u8] = &[
 	137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0,
 	0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 240, 31, 0,
@@ -40,7 +43,7 @@ fn read_from_another_process() {
 		);
 		let offer = reader.inspect().await.unwrap();
 		assert_eq!(offer.items().len(), 1);
-		let native = reader.named_format(MIME).unwrap();
+		let native = reader.named_format(NATIVE_TYPE).unwrap();
 		let slots = reader
 			.read_item(
 				&offer,
@@ -82,7 +85,7 @@ fn native_session_contract() {
 	block_on(reader.write_text("")).unwrap();
 	assert_eq!(writer.read_text().unwrap(), Some(String::new()));
 
-	let native = writer.named_format(MIME).unwrap();
+	let native = writer.named_format(NATIVE_TYPE).unwrap();
 	let item = Item::new()
 		.text("replaced")
 		.text(TEXT)
@@ -302,6 +305,10 @@ fn macos_preserves_item_order_and_storage_after_close() {
 		.open_blocking()
 		.unwrap();
 	assert!(reader.capabilities().multiple_items());
+	assert!(matches!(
+		reader.named_format("application/x-example"),
+		Err(ClipboardError::InvalidInput(_))
+	));
 	assert_eq!(reader.capabilities().watch(), WatchSupport::Polling);
 	{
 		let writer = blocking::Clipboard::open().unwrap();
@@ -378,6 +385,7 @@ fn wayland_seats_are_independent() {
 	a.clear().unwrap();
 	assert_eq!(a.read_text().unwrap(), None);
 	assert_eq!(b.read_text().unwrap().as_deref(), Some("seat one"));
+	block_on(quiet.inspect()).unwrap(); // Synchronize this seat with the compositor.
 	assert!(block_on(poll_once(events.next())).is_none());
 	let primary = Options::new()
 		.backend(Backend::Wayland)
