@@ -347,7 +347,7 @@ impl Capabilities {
 		self.watch
 	}
 	pub fn multiple_items(&self) -> bool {
-		self.backend == Backend::MacOs
+		matches!(self.backend, Backend::MacOs | Backend::Ios)
 	}
 	pub fn can_read(&self, f: &Format) -> bool {
 		match f {

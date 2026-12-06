@@ -5,6 +5,7 @@
 	not(any(
 		windows,
 		target_os = "macos",
+		target_os = "ios",
 		all(target_os = "linux", any(feature = "x11", feature = "wayland"))
 	)),
 	allow(dead_code)
@@ -21,6 +22,10 @@ mod watch;
 pub use types::*;
 pub use watch::{CancelHandle, Change, Subscription};
 
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod apple;
+#[cfg(target_os = "ios")]
+mod ios;
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(all(target_os = "linux", feature = "wayland"))]
@@ -118,8 +123,10 @@ impl Worker {
 		Ok(Offer {
 			session: self.caps.session,
 			revision,
-			consistency: if matches!(self.caps.backend, Backend::MacOs | Backend::Wayland)
-				|| (self.caps.backend == Backend::Windows && revision != 0)
+			consistency: if matches!(
+				self.caps.backend,
+				Backend::MacOs | Backend::Ios | Backend::Wayland
+			) || (self.caps.backend == Backend::Windows && revision != 0)
 			{
 				Consistency::Checked
 			} else {
@@ -304,7 +311,7 @@ impl Options {
 		Ok(Clipboard(Arc::new(Session { tx, caps, timeout })))
 	}
 	pub fn open_blocking(self) -> Result<blocking::Clipboard> {
-		futures_lite::future::block_on(self.open()).map(blocking::Clipboard)
+		blocking::wait(self.open()).map(blocking::Clipboard)
 	}
 }
 fn connect(options: Options, id: u64) -> Result<Worker> {
@@ -356,6 +363,12 @@ fn open_driver(options: &Options) -> Result<OpenedDriver> {
 		));
 	}
 	match options.backend {
+		#[cfg(target_os = "ios")]
+		Backend::Ios | Backend::Auto if options.selection == Selection::Clipboard => Ok((
+			Box::new(ios::Ios::new(options)?),
+			Backend::Ios,
+			WatchSupport::Polling,
+		)),
 		#[cfg(target_os = "macos")]
 		Backend::MacOs | Backend::Auto if options.selection == Selection::Clipboard => Ok((
 			Box::new(mac::Mac::open(options)),
@@ -422,13 +435,13 @@ impl Clipboard {
 		&self.0.caps
 	}
 	pub fn named_format(&self, name: &str) -> Result<NativeFormat> {
-		if self.capabilities().backend() == Backend::MacOs
+		if matches!(self.capabilities().backend(), Backend::MacOs | Backend::Ios)
 			&& name
 				.bytes()
 				.any(|b| b.is_ascii() && !(b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-')))
 		{
 			return Err(ClipboardError::InvalidInput(
-				"expected a macOS uniform type identifier".into(),
+				"expected an Apple uniform type identifier".into(),
 			));
 		}
 		let too_long = match self.capabilities().backend() {

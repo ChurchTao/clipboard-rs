@@ -33,7 +33,14 @@ windows-sys = { version = "0.61", features = ["Win32_Globalization"] }
 clipboard-win = { version = "5.4", features = ["monitor", "std"] }
 windows-win = "3"
 
-[target.'cfg(target_os = "macos")'.dependencies]
+[target.'cfg(any(target_os = "macos",target_os = "ios"))'.dependencies]
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString", "NSData", "NSEnumerator"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard", "NSPasteboardItem"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+dispatch2 = "0.3"
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSDictionary","NSIndexSet","NSObject"] }
+objc2-ui-kit = { version = "0.3", default-features = false, features = ["std","UIPasteboard","UIApplication"] }
