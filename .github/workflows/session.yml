@@ -1,0 +1,32 @@
+name: Clipboard session contract
+on:
+  push:
+    paths: ['v1/**', '.github/workflows/session.yml']
+  pull_request:
+    paths: ['v1/**', '.github/workflows/session.yml']
+
+jobs:
+  native:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: v1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth xclip
+          xvfb-run -a cargo test -- --include-ignored --test-threads=1
+      - if: runner.os == 'Windows'
+        run: cargo test -- --include-ignored --test-threads=1

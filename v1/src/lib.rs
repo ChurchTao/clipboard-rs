@@ -1,0 +1,426 @@
+#![doc = include_str!("../README.md")]
+// On platforms whose RFC backend has not landed yet the public types remain
+// usable and open returns Unsupported.
+#![cfg_attr(
+	not(any(windows, all(target_os = "linux", feature = "x11"))),
+	allow(dead_code)
+)]
+#[cfg(target_os = "android")]
+compile_error!("clipboard-rs does not support Android");
+pub mod blocking;
+mod types;
+mod watch;
+pub use types::*;
+pub use watch::{CancelHandle, Change, Subscription};
+
+#[cfg(windows)]
+mod win;
+#[cfg(all(target_os = "linux", feature = "x11"))]
+mod x11;
+
+use async_channel::Sender;
+use futures_channel::oneshot;
+use std::{
+	sync::{
+		atomic::{AtomicBool, AtomicU64, Ordering},
+		Arc,
+	},
+	time::Instant,
+};
+use types::Target;
+use watch::{Hub, MonitorGuard, Publisher};
+
+struct Request<'a> {
+	deadline: Instant,
+	cancelled: &'a dyn Fn() -> bool,
+}
+impl Request<'_> {
+	fn check(&self) -> Result<()> {
+		if (self.cancelled)() {
+			return Err(closed());
+		}
+		if Instant::now() >= self.deadline {
+			return Err(timed_out());
+		}
+		Ok(())
+	}
+}
+struct Payload {
+	format: Format,
+	bytes: Vec<u8>,
+}
+trait Driver {
+	fn revision(&self) -> Result<u64>;
+	fn targets(&self, req: &Request<'_>) -> Result<Vec<Target>>;
+	fn read(
+		&self,
+		target: &Target,
+		format: &Format,
+		limit: usize,
+		req: &Request<'_>,
+	) -> Result<Option<Vec<u8>>>;
+	fn replace(&mut self, values: Vec<Payload>, req: &Request<'_>) -> Result<()>;
+	fn monitor(&self, publisher: Publisher) -> Result<MonitorGuard>;
+}
+struct Worker {
+	driver: Box<dyn Driver>,
+	caps: Capabilities,
+	limit: usize,
+	hub: Hub,
+}
+impl Worker {
+	fn inspect(&self, r: &Request<'_>) -> Result<Offer> {
+		let revision = self.driver.revision()?;
+		let targets = self.driver.targets(r)?;
+		self.check_revision(revision)?;
+		let mut formats = Vec::new();
+		for t in &targets {
+			if let Some(f) = &t.portable {
+				if !formats.contains(f) {
+					formats.push(f.clone())
+				}
+			}
+			formats.push(Format::Native(NativeFormat {
+				session: self.caps.session,
+				name: t.name.clone(),
+				id: Some(t.id),
+			}));
+		}
+		let items = if formats.is_empty() {
+			vec![]
+		} else {
+			vec![ItemInfo { formats, targets }]
+		};
+		Ok(Offer {
+			session: self.caps.session,
+			revision,
+			consistency: if self.caps.backend == Backend::Windows && revision != 0 {
+				Consistency::Checked
+			} else {
+				Consistency::BestEffort
+			},
+			items: items.into(),
+		})
+	}
+	fn check_revision(&self, expected: u64) -> Result<()> {
+		if self.driver.revision()? != expected {
+			return Err(ClipboardError::Changed("offer was replaced".into()));
+		}
+		Ok(())
+	}
+	fn validate_format(&self, f: &Format) -> Result<()> {
+		if matches!(f,Format::Native(n) if n.session!=self.caps.session) {
+			return Err(ClipboardError::InvalidInput(
+				"format belongs to a different session".into(),
+			));
+		}
+		Ok(())
+	}
+	fn validate_request(&self, formats: &[Format]) -> Result<()> {
+		for (i, f) in formats.iter().enumerate() {
+			self.validate_format(f)?;
+			if formats[..i].contains(f) {
+				return Err(ClipboardError::InvalidInput(
+					"duplicate requested format".into(),
+				));
+			}
+		}
+		Ok(())
+	}
+	fn read_one(
+		&self,
+		item: &ItemInfo,
+		f: &Format,
+		budget: &mut usize,
+		r: &Request<'_>,
+	) -> Result<Option<Value>> {
+		r.check()?;
+		let Some(t) = item.target(f) else {
+			return Ok(None);
+		};
+		let Some(bytes) = self.driver.read(t, f, *budget, r)? else {
+			return Ok(None);
+		};
+		*budget = budget.checked_sub(bytes.len()).ok_or_else(too_large)?;
+		Value::decode(f, bytes).map(Some)
+	}
+	fn preferred(&self, formats: &[Format], r: &Request<'_>) -> Result<Option<Value>> {
+		if formats.is_empty() {
+			return Err(ClipboardError::InvalidInput("empty preference list".into()));
+		}
+		self.validate_request(formats)?;
+		let offer = self.inspect(r)?;
+		let mut budget = self.limit;
+		if let Some(item) = offer.first_matching(formats) {
+			for format in formats {
+				let value = self.read_one(item, format, &mut budget, r);
+				self.check_revision(offer.revision)?;
+				if let Some(value) = value? {
+					return Ok(Some(value));
+				}
+			}
+		}
+		self.check_revision(offer.revision)?;
+		Ok(None)
+	}
+	fn read_item(
+		&self,
+		offer: &Offer,
+		index: usize,
+		formats: &[Format],
+		r: &Request<'_>,
+	) -> Result<Vec<ReadSlot>> {
+		if offer.session != self.caps.session {
+			return Err(ClipboardError::InvalidInput("foreign offer".into()));
+		}
+		let item = offer
+			.items
+			.get(index)
+			.ok_or_else(|| ClipboardError::InvalidInput("invalid item index".into()))?;
+		self.validate_request(formats)?;
+		self.check_revision(offer.revision)?;
+		let mut slots = Vec::new();
+		let mut budget = self.limit;
+		for f in formats {
+			let value = match self.read_one(item, f, &mut budget, r) {
+				value @ (Ok(_)
+				| Err(ClipboardError::InvalidData(_) | ClipboardError::Unsupported(_))) => value,
+				Err(e) => return Err(e),
+			};
+			slots.push(ReadSlot {
+				format: f.clone(),
+				value,
+			});
+		}
+		self.check_revision(offer.revision)?;
+		Ok(slots)
+	}
+	fn write(&mut self, item: Item, r: &Request<'_>) -> Result<()> {
+		if item.0.is_empty() {
+			return Err(ClipboardError::InvalidInput("empty clipboard item".into()));
+		}
+		let mut values = Vec::new();
+		let mut budget = self.limit;
+		for value in item.0 {
+			let format = value.format();
+			self.validate_format(&format)?;
+			let bytes = value.into_bytes();
+			budget = budget.checked_sub(bytes.len()).ok_or_else(too_large)?;
+			values.push(Payload { format, bytes });
+		}
+		self.driver.replace(values, r)
+	}
+}
+
+type Job = Box<dyn FnOnce(&mut Worker) + Send>;
+struct Session {
+	tx: Sender<Job>,
+	caps: Capabilities,
+	timeout: std::time::Duration,
+}
+#[derive(Clone)]
+/// Cloneable handle to one clipboard session. Keep a handle alive to serve X11 selections.
+pub struct Clipboard(Arc<Session>);
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+impl Options {
+	pub async fn open(self) -> Result<Clipboard> {
+		if self.timeout.is_zero()
+			|| Instant::now().checked_add(self.timeout).is_none()
+			|| self.poll_interval.is_zero()
+			|| self.max_bytes == 0
+		{
+			return Err(ClipboardError::InvalidInput(
+				"invalid timeout, interval, or byte budget".into(),
+			));
+		}
+		if self.seat.is_some() {
+			return Err(ClipboardError::Unsupported(
+				"seat selection requires Wayland".into(),
+			));
+		}
+		let (tx, rx) = async_channel::bounded::<Job>(32);
+		let (ready, opened) = oneshot::channel();
+		let timeout = self.timeout;
+		let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+		std::thread::Builder::new()
+			.name("clipboard-session".into())
+			.spawn(move || {
+				let mut worker = match connect(self, id) {
+					Ok(w) => w,
+					Err(e) => {
+						let _ = ready.send(Err(e));
+						return;
+					}
+				};
+				if ready.send(Ok(worker.caps.clone())).is_err() {
+					return;
+				}
+				while let Ok(job) = rx.recv_blocking() {
+					job(&mut worker)
+				}
+			})
+			.map_err(|_| ClipboardError::Unavailable("cannot start session worker".into()))?;
+		let caps = futures_lite::future::or(async { opened.await.map_err(|_| closed())? }, async {
+			futures_timer::Delay::new(timeout).await;
+			Err(timed_out())
+		})
+		.await?;
+		Ok(Clipboard(Arc::new(Session { tx, caps, timeout })))
+	}
+	pub fn open_blocking(self) -> Result<blocking::Clipboard> {
+		futures_lite::future::block_on(self.open()).map(blocking::Clipboard)
+	}
+}
+fn connect(options: Options, id: u64) -> Result<Worker> {
+	let (driver, backend, watch) = open_driver(&options)?;
+	Ok(Worker {
+		driver,
+		caps: Capabilities {
+			backend,
+			watch,
+			session: id,
+		},
+		limit: options.max_bytes,
+		hub: Hub::default(),
+	})
+}
+
+type OpenedDriver = (Box<dyn Driver>, Backend, WatchSupport);
+fn open_driver(options: &Options) -> Result<OpenedDriver> {
+	match options.backend {
+		#[cfg(all(target_os = "linux", feature = "x11"))]
+		Backend::X11 | Backend::Auto => {
+			let d = x11::X11::open(options)?;
+			let watch = d.watch_support();
+			Ok((Box::new(d), Backend::X11, watch))
+		}
+		#[cfg(windows)]
+		Backend::Windows | Backend::Auto if options.selection == Selection::Clipboard => Ok((
+			Box::new(win::Windows::open()?),
+			Backend::Windows,
+			WatchSupport::Events,
+		)),
+		_ => Err(ClipboardError::Unsupported(
+			"backend or selection unavailable in this build".into(),
+		)),
+	}
+}
+
+impl Clipboard {
+	pub async fn open() -> Result<Self> {
+		Options::new().open().await
+	}
+	async fn run<T: Send + 'static>(
+		&self,
+		op: impl FnOnce(&mut Worker, &Request<'_>) -> Result<T> + Send + 'static,
+	) -> Result<T> {
+		let (reply, answer) = oneshot::channel();
+		let deadline = Instant::now() + self.0.timeout;
+		// Exactly one side can claim a queued operation. Once native work starts,
+		// its own deadline checks and commit boundary determine the final result.
+		let pending = Arc::new(AtomicBool::new(true));
+		let queued = pending.clone();
+		let work = async {
+			self.0
+				.tx
+				.send(Box::new(move |worker| {
+					if !queued.swap(false, Ordering::AcqRel) {
+						return;
+					}
+					let request = Request {
+						deadline,
+						cancelled: &|| reply.is_canceled(),
+					};
+					let value = request.check().and_then(|()| op(worker, &request));
+					let _ = reply.send(value);
+				}))
+				.await
+				.map_err(|_| closed())?;
+			answer.await.map_err(|_| closed())?
+		};
+		let expiry = async {
+			futures_timer::Delay::new(deadline.saturating_duration_since(Instant::now())).await;
+			if pending.swap(false, Ordering::AcqRel) {
+				Err(timed_out())
+			} else {
+				std::future::pending().await
+			}
+		};
+		futures_lite::future::or(work, expiry).await
+	}
+	pub fn capabilities(&self) -> &Capabilities {
+		&self.0.caps
+	}
+	pub fn named_format(&self, name: &str) -> Result<NativeFormat> {
+		let too_long = match self.capabilities().backend() {
+			Backend::Windows => name.encode_utf16().count() > 255,
+			_ => name.len() > u16::MAX as usize,
+		};
+		if name.is_empty() || name.contains('\0') || too_long {
+			return Err(ClipboardError::InvalidInput("invalid native name".into()));
+		}
+		Ok(NativeFormat {
+			session: self.0.caps.session,
+			name: name.into(),
+			id: None,
+		})
+	}
+	/// Enumerate items and formats without fetching their payloads.
+	pub async fn inspect(&self) -> Result<Offer> {
+		self.run(|w, r| w.inspect(r)).await
+	}
+	/// Read the requested representations of a single item in this session’s offer.
+	pub async fn read_item(
+		&self,
+		offer: &Offer,
+		index: usize,
+		formats: &[Format],
+	) -> Result<Vec<ReadSlot>> {
+		let offer = offer.clone();
+		let formats = formats.to_vec();
+		self.run(move |w, r| w.read_item(&offer, index, &formats, r))
+			.await
+	}
+	/// Select the first matching item, then read its first available preferred format.
+	pub async fn read_preferred(&self, formats: &[Format]) -> Result<Option<Value>> {
+		let formats = formats.to_vec();
+		self.run(move |w, r| w.preferred(&formats, r)).await
+	}
+	/// Return the first text representation. An empty string is distinct from absent text.
+	pub async fn read_text(&self) -> Result<Option<String>> {
+		Ok(self
+			.read_preferred(&[Format::Text])
+			.await?
+			.map(|v| match v {
+				Value::Text(s) => s,
+				_ => unreachable!(),
+			}))
+	}
+	pub async fn write_text(&self, s: impl Into<String> + Send) -> Result<()> {
+		self.write(Item::new().text(s)).await
+	}
+	pub async fn write(&self, item: Item) -> Result<()> {
+		self.run(move |w, r| w.write(item, r)).await
+	}
+	/// Replace all items. Backends with a single logical item reject multiple items before clearing.
+	pub async fn write_items(&self, mut items: Vec<Item>) -> Result<()> {
+		if items.is_empty() {
+			return Err(ClipboardError::InvalidInput("empty item list".into()));
+		}
+		if items.len() > 1 {
+			return Err(ClipboardError::Unsupported(
+				"backend only represents one item".into(),
+			));
+		}
+		self.write(items.pop().unwrap()).await
+	}
+	pub async fn clear(&self) -> Result<()> {
+		self.run(|w, r| w.driver.replace(vec![], r)).await
+	}
+	/// Register for subsequent changes. The subscription is ready when this call returns.
+	pub async fn subscribe(&self) -> Result<Subscription> {
+		self.run(|w, _| w.hub.subscribe(|p| w.driver.monitor(p)))
+			.await
+	}
+}

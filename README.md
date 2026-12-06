@@ -1,5 +1,7 @@
 # clipboard-rs
 
+The next major version is developed in [v1/](v1/) against the [accepted RFC](docs/rfcs/0001-clipboard-api.zh-CN.md). Phase one targets Windows and X11. The examples below use 0.3.x.
+
 [![Latest version](https://img.shields.io/crates/v/clipboard-rs?color=mediumvioletred)](https://crates.io/crates/clipboard-rs)
 [![Documentation](https://docs.rs/clipboard-rs/badge.svg)](https://docs.rs/clipboard-rs)
 ![GitHub Actions Workflow Status](https://img.shields.io/github/actions/workflow/status/ChurchTao/clipboard-rs/test.yml)
@@ -21,15 +23,15 @@ clipboard-rs is a cross-platform library written in Rust for getting and setting
 
 ### Platform Support Type Comparison Table
 
-| Type          | Windows              | macOS               | Linux(X11) | iOS(Beta) | Android(WIP) |
-| ------------- | -------------------- | ------------------- | ---------- | --------- | ------------ |
-| Plain Text    | ✅                   | ✅                  | ✅         | ✅        | 🚧           |
-| HTML          | ✅                   | ✅                  | ✅         | ✅        | 🚧           |
-| RTF           | ✅                   | ✅                  | ✅         | ✅        | 🚧           |
-| Image         | PNG(preferred)/DIBV5 | PNG(preferred)/TIFF | PNG        | PNG       | 🚧           |
-| File List     | ✅                   | ✅                  | ✅         | ❌        | 🚧           |
-| Custom Type   | ✅                   | ✅                  | ✅         | ✅        | 🚧           |
-| Watch Changes | ✅                   | ✅                  | ✅         | ✅        | 🚧           |
+| Type          | Windows              | macOS               | Linux(X11) | iOS(Beta) |
+| ------------- | -------------------- | ------------------- | ---------- | --------- |
+| Plain Text    | ✅                   | ✅                  | ✅         | ✅ |
+| HTML          | ✅                   | ✅                  | ✅         | ✅ |
+| RTF           | ✅                   | ✅                  | ✅         | ✅ |
+| Image         | PNG(preferred)/DIBV5 | PNG(preferred)/TIFF | PNG        | PNG |
+| File List     | ✅                   | ✅                  | ✅         | ❌ |
+| Custom Type   | ✅                   | ✅                  | ✅         | ✅ |
+| Watch Changes | ✅                   | ✅                  | ✅         | ✅ |
 
 ## Development Plan
 
@@ -37,7 +39,6 @@ clipboard-rs is a cross-platform library written in Rust for getting and setting
 - [x] Linux Support (x11)
 - [x] Windows Support
 - [x] iOS Support (Beta)
-- [ ] Android Support (🚧)
 
 ## Usage
 

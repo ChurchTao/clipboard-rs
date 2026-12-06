@@ -17,7 +17,7 @@ const TMP_PATH: &str = "C:\\Windows\\Temp\\";
 ))]
 const TMP_PATH: &str = "/tmp/";
 // ios
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(target_os = "ios")]
 const TMP_PATH: &str = "/tmp/";
 
 #[cfg(target_os = "linux")]
