@@ -107,14 +107,17 @@ fn exchange(
 	output: &mut ChildStdout,
 	job: &Job,
 ) -> io::Result<Result<Option<Vec<u8>>>> {
-	for field in [
+	let fields = [
 		job.revision,
 		job.target,
 		job.limit as u64,
 		job.name.len() as u64,
-	] {
-		input.write_all(&field.to_le_bytes())?;
+	];
+	let mut request = [0; 32];
+	for (chunk, field) in request.chunks_exact_mut(8).zip(fields) {
+		chunk.copy_from_slice(&field.to_le_bytes());
 	}
+	input.write_all(&request)?;
 	input.write_all(job.name.as_bytes())?;
 	let mut header = [0; 16];
 	output.read_exact(&mut header)?;

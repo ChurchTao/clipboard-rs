@@ -20,10 +20,7 @@ CRATE = HERE.parent.parent
 
 @contextmanager
 def process(command, directory):
-    env = os.environ.copy()
-    if "contended" in command and os.name == "nt":
-        env["CLIPBOARD_RS_PROFILE_WRITE"] = "1"
-    proc = subprocess.Popen(command, cwd=directory, env=env, stdin=subprocess.PIPE,
+    proc = subprocess.Popen(command, cwd=directory, stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, text=True)
     try:
         yield proc
@@ -167,11 +164,6 @@ def load(client, backend, directory, mode):
                     durations.append(ns)
             assert outcomes["ok"] > 0, f"no successful {name}"
             result[name] = {**summarize_latency(durations), "outcomes": outcomes}
-    if (directory / "win-lock.tsv").exists():
-        rows = [list(map(int, row.split())) for row in (directory / "win-lock.tsv").read_text().splitlines()]
-        print("WIN_LOCK_PROFILE", json.dumps({"writes": len(rows), "retried": sum(a > 0 for a, _, _ in rows),
-              "max_retries": max(a for a, _, _ in rows), "wait": summarize_latency([b for _, b, _ in rows]),
-              "held": summarize_latency([c for _, _, c in rows])}), flush=True)
     return result
 
 

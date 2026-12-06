@@ -320,8 +320,8 @@ impl Options {
 		self.seat = Some(s.into());
 		self
 	}
-	/// Reads stop waiting at the deadline. A synchronous OS request may still
-	/// occupy the session worker until the external provider or OS releases it.
+	/// Reads stop waiting at the deadline. Windows and macOS discard the
+	/// helper handling a stalled native payload, so the session can be reused.
 	/// An update already committing waits for its final result.
 	pub fn timeout(mut self, t: Duration) -> Self {
 		self.timeout = t;

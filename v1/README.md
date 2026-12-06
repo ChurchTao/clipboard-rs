@@ -32,6 +32,12 @@ iOS 可在主线程使用异步接口，后台线程也可以使用同步接口�
 
 X11 和 Wayland 上要保留至少一个会话句柄，让其他进程可以粘贴。Linux 默认启用 `x11` 和 `wayland`，可分别关闭。在 Wayland 桌面优先使用 ext-data-control，也支持 wlr-data-control。使用 `Options::new().backend(Backend::Wayland).seat("seat0")` 可以绑定指定 seat，后续读、写、清空和监听都作用于该 seat。
 
+## Windows 与 macOS 的原生读取
+
+可能触发外部延迟渲染的取数操作在辅助进程中执行。首次读取按需启动，同一进程中的会话共享它。读取超时或调用方取消后，库会回收正在取数的辅助进程；后续读取可重新启动它。超时预算包含排队和冷启动。写入开始原生提交后会等待最终结果。
+
+构建 Windows 目标需要 C 编译器与 Windows SDK，构建 macOS 目标需要支持 Objective-C 的 Clang 与 macOS SDK。Cargo 默认把生成的辅助程序嵌入库，运行时解包到临时目录执行。需要签名或限制临时目录执行的应用，可在**构建库时**设置 `CLIPBOARD_RS_READER_PATH`，从该 crate 的 Cargo `OUT_DIR` 取出 `clipboard-rs-reader.exe`（Windows）或 `clipboard-rs-reader`（macOS），随应用一起签名、分发。相对路径以应用主程序所在目录为起点，例如 macOS 可用 `../Helpers/clipboard-rs-reader`。辅助程序需要同一用户和图形会话的剪贴板访问权限。
+
 ## 验证
 
 在本目录执行 `cargo test --lib` 检查平台无关契约。集成测试会替换剪贴板内容，Windows 和 macOS CI 使用专用 runner，Linux CI 分别启动独立的 Xvfb 和双 seat 的无头 Sway。
