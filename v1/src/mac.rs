@@ -10,18 +10,18 @@ use objc2_app_kit::{NSPasteboard, NSPasteboardItem};
 use objc2_foundation::{NSArray, NSData, NSString};
 use std::{collections::HashMap, sync::mpsc, time::Duration};
 
-struct PublishedUrls {
+struct Publication {
 	revision: u64,
-	items: HashMap<usize, Vec<u8>>,
+	file_urls: HashMap<usize, Vec<u8>>,
 }
 
 // AppKit shares a mutable type cache between sessions and their monitors.
 // The system may withhold file URLs (e.g. a not-yet-created path) from a
 // different process. Preserve the publishing process's own representation
 // for precisely the generation returned by clearContents.
-static BOARD: parking_lot::Mutex<Option<PublishedUrls>> = parking_lot::Mutex::new(None);
+static BOARD: parking_lot::Mutex<Option<Publication>> = parking_lot::Mutex::new(None);
 
-fn access(r: &Request<'_>) -> Result<parking_lot::MutexGuard<'static, Option<PublishedUrls>>> {
+fn access(r: &Request<'_>) -> Result<parking_lot::MutexGuard<'static, Option<Publication>>> {
 	loop {
 		r.check()?;
 		let wait = r
@@ -94,31 +94,34 @@ impl Driver for Mac {
 		limit: usize,
 		r: &Request<'_>,
 	) -> Result<Option<Vec<u8>>> {
-		let revision = {
-			let guard = access(r)?;
-			let revision = self.board.changeCount() as u64;
-			if target.name == "public.file-url" {
-				if let Some(bytes) = guard
-					.as_ref()
-					.filter(|u| u.revision == revision)
-					.and_then(|u| u.items.get(&index))
-				{
-					if bytes.len() > limit {
-						return Err(too_large());
-					}
-					return Ok(Some(bytes.clone()));
-				}
-			}
-			revision
-		};
+		let revision = self.revision(r)?;
 		loop {
-			let result = self
-				.reader
-				.read(revision, index as u64, &target.name, limit, r);
-			// Two AppKit clients may observe a publication at different times.
-			// Retry only the original generation and never deliver bytes for a
-			// different one. Each attempt uses the caller's original deadline.
-			if !matches!(result, Err(ClipboardError::Changed(_))) || self.revision(r)? != revision {
+			let result = {
+				let guard = access(r)?;
+				if self.board.changeCount() as u64 != revision {
+					return Err(ClipboardError::Changed("offer was replaced".into()));
+				}
+				if let Some(own) = guard.as_ref().filter(|p| p.revision == revision) {
+					if let Some(bytes) = own
+						.file_urls
+						.get(&index)
+						.filter(|_| target.name == "public.file-url")
+					{
+						if bytes.len() > limit {
+							return Err(too_large());
+						}
+						return Ok(Some(bytes.clone()));
+					}
+					// Keep the helper from observing clearContents between two local
+					// eager publications. It runs outside the host even for local text.
+				} else {
+					// Foreign renderers may stall. Keep the host free to replace their data.
+					drop(guard);
+				}
+				self.reader
+					.read(revision, index as u64, &target.name, limit, r)
+			};
+			if !matches!(result, Err(ClipboardError::Changed(_))) {
 				return result;
 			}
 			std::thread::sleep(Duration::from_millis(1));
@@ -165,10 +168,10 @@ impl Driver for Mac {
 					cause: Box::new(ClipboardError::Backend("writeObjects failed".into())),
 				});
 			}
-			if !urls.is_empty() && self.board.changeCount() as u64 == revision {
-				*guard = Some(PublishedUrls {
+			if self.board.changeCount() as u64 == revision {
+				*guard = Some(Publication {
 					revision,
-					items: urls,
+					file_urls: urls,
 				});
 			}
 			Ok(())

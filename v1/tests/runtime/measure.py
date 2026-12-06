@@ -168,6 +168,8 @@ def load(client, backend, directory, mode):
                     outcomes[list(outcomes)[status]] += 1
                     durations.append(ns)
             assert outcomes["ok"] > 0, f"no successful {name}"
+            if backend == "macos" and name == "read":
+                assert outcomes["missing"] == 0, "reader observed the gap inside a local text replacement"
             result[name] = {**summarize_latency(durations), "outcomes": outcomes}
     return result
 
