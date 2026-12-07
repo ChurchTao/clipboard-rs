@@ -149,6 +149,35 @@ macOS 并发读取的完整分布为 148,731 次 ok、5,451 次 changed。宿主
 
 无响应提供方用例先由另一个进程写入预热文本，确保真的启动了原生读辅助进程。试验读取在 272.838 ms 返回 `Timeout`，原会话写入用时 2.012 ms，读回用时 0.444 ms。控制进程确认旧辅助进程已退出，且独立的读取进程从系统粘贴板读到了新值，此时外部提供方仍卡在回调里。
 
+## 发布前打包验收
+
+### 最低 Rust 版本
+
+`Cargo.toml` 声明 `rust-version = "1.88"`。这个下限覆盖默认配置和可选的 `image` 特性。Windows 与 X11 用到 Rust 1.88 稳定的 `slice::as_chunks`。`image 0.25.10` 也声明需要 1.88.0。[Rust 1.88 发布说明](https://blog.rust-lang.org/2025/06/26/Rust-1.88.0/) · [image 0.25.10 的 Cargo.toml](https://docs.rs/crate/image/0.25.10/source/Cargo.toml)
+
+Rust 1.88.0 在 Linux 通过 `cargo check --all-features --all-targets`，覆盖 X11、Wayland 和图像功能。Windows x64 与 macOS arm64 使用同一版本构建并运行下游打包用例。iOS arm64 真机目标通过 `cargo check --all-features`，真机跨应用授权仍由维护者单独验收。[Linux 1.88](https://github.com/ChurchTao/clipboard-rs/actions/runs/47739896137/job/146368451309) · [iOS 1.88 编译与 macOS 打包](https://github.com/ChurchTao/clipboard-rs/actions/runs/47739896137/job/146368451672)
+
+用 Rust 1.87.0 在独立副本移除清单版本门槛，运行 `cargo check --lib --no-default-features --features x11`。编译实际在 `src/x11.rs:489` 的 `as_chunks` 处报 `E0658`。这验证了即使关闭图像特性，X11 本身也需要 1.88.0。[Rust 1.87 负面对照日志](https://github.com/ChurchTao/clipboard-rs/actions/runs/47740483001/job/146370294295)
+
+### 打包产物的 Windows 与 macOS 下游验收
+
+每个平台在 Rust 1.88.0 上用 `cargo package --features image` 生成并验证 `.crate`。测试再次解包到独立临时目录，新建只有一个库依赖的 Rust 应用，依赖路径指向解包目录。测试检查包内包含 `build.rs`、`native/reader.c` 和文档。验收只在本地和 CI 生成包，`publish = false`。
+
+每种部署方式都由写入进程一次提交同一项的文本与 HTML 片段，进程退出后由另一进程逐项比对两种表示。独立读取进程会走真实原生取数，包括 macOS。测试读取实际辅助进程的可执行文件路径，验证默认解包的程序与构建产物相同，指定路径的程序从应用侧 `helpers/` 启动，并确认释放最后一个会话后子进程退出。
+
+| 原生 runner | 辅助程序大小 | 默认内嵌 | 随应用分发 | 会话释放 |
+| --- | ---: | --- | --- | --- |
+| [Windows Server 2025 x64](https://github.com/ChurchTao/clipboard-rs/actions/runs/47739896137/job/146368451533) | 119,296 B | 通过 · `reader.exe` | 通过 · `clipboard-rs-reader.exe` | 两种方式均退出 |
+| [macOS 26.7.2 arm64](https://github.com/ChurchTao/clipboard-rs/actions/runs/47739896137/job/146368451672) | 52,160 B | 通过 · `reader` | 通过 · `clipboard-rs-reader` | 两种方式均退出 |
+
+macOS 的随应用分发用例对复制出的辅助程序执行了 ad hoc 签名。Windows 用 runner 的普通桌面权限运行分发的 EXE。两项任务日志都记录了各自 `.crate` 的 SHA-256、子进程 PID 和实际可执行文件名。
+
+在专用 Windows 或 macOS 桌面，用 Rust 1.88.0、Python 3.12 和 `psutil==7.0.0` 从仓库根目录运行。测试会替换该桌面的剪贴板内容。
+
+```sh
+python tests/release/package_smoke.py
+```
+
 ## 复现
 
 在仓库根目录使用 Python 3 和 `psutil==7.0.0`；Windows、macOS 还需要 clang 和平台 SDK。下列运行会替换剪贴板内容，使用专用桌面。桌面脚本输出 `RUNTIME_RESULT` JSON，包含请求结果、原始字节单位的 RSS、线程及 FD / 句柄数和各类延迟分位数。iOS 应用将恢复事件写入日志。

@@ -49,6 +49,8 @@ macOS 对本进程刚发布的表示保留一份不可变快照。只有系统 `
 
 ## 验证
 
+1.0 最低支持 Rust 1.88.0。
+
 在本目录执行 `cargo test --lib` 检查平台无关契约。集成测试会替换剪贴板内容，Windows 和 macOS CI 使用专用 runner，Linux CI 分别启动独立的 Xvfb 和双 seat 的无头 Sway。
 
 ```sh

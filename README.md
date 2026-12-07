@@ -40,6 +40,8 @@ Windows and macOS use a helper process for reads that can stall on another appli
 
 ## Verify and migrate
 
+The minimum supported Rust version for 1.0 is 1.88.0.
+
 Run `cargo test --lib` from the repository root. The desktop integration and runtime tests replace the system clipboard and run on dedicated environments in CI. [Platform test commands](README_ZH.md#验证)
 
 - [Migration guide from 0.3.x](docs/migration-0.3-to-1.0.zh-CN.md)
