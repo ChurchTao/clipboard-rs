@@ -180,6 +180,28 @@ macOS 的随应用分发用例对复制出的辅助程序执行了 ad hoc 签名
 python tests/release/package_smoke.py
 ```
 
+## Rust 辅助程序复验
+
+Windows 读取辅助程序使用 `clipboard-win` 获取剪贴板锁、序列号及载荷句柄。macOS 使用 `objc2-app-kit` 和 `objc2-foundation` 读取 NSPasteboard 的指定项。构建脚本在 `OUT_DIR` 生成独立的 Cargo 项目，按应用目标编译辅助程序，并复用已下载的 Rust 依赖。默认内嵌及 `CLIPBOARD_RS_READER_PATH` 随应用分发两种入口使用同一个构建产物。
+
+同会话恢复沿用原有无响应提供方用例。测试设置 250 ms 读取截止时间，确认旧提供方已进入渲染回调，并在它仍存活时检查旧读进程已经退出、原会话成功写入和读回。macOS 另用独立进程读回系统剪贴板上的新值。
+
+| 后端 | 返回 Timeout（ms） | 同会话写入（ms） | 同会话读回（ms） |
+| --- | ---: | ---: | ---: |
+| [Windows](https://github.com/ChurchTao/clipboard-rs/actions/runs/47744986448/job/146384628372) | 263.414 | 5000.041 | 24.284 |
+| [macOS](https://github.com/ChurchTao/clipboard-rs/actions/runs/47744986448/job/146384628141) | 255.191 | 0.762 | 0.107 |
+
+两平台均未触发 45 秒看门狗。Windows 覆盖卡死所有者的首次写入仍需约 5 秒，见前文的 `EmptyClipboard` 分段计时。macOS 表内统计原会话读回的时间，独立进程核验系统内容也通过。同轮持续读写和并发用例通过，macOS 并发空读为零。
+
+打包复验使用 Rust 1.88.0，从 `.crate` 解包的源码编译独立下游应用。两种部署方式均由另一个进程写入文本与 HTML，再由读取进程通过实际启动的辅助程序读回，并在关闭会话后观察辅助程序退出。
+
+| 后端 | 默认内嵌 | 随应用分发 | Rust 辅助程序大小 |
+| --- | --- | --- | ---: |
+| [Windows x64](https://github.com/ChurchTao/clipboard-rs/actions/runs/47744986448/job/146384628359) | 通过 | 通过 | 171,008 B |
+| [macOS arm64](https://github.com/ChurchTao/clipboard-rs/actions/runs/47744986448/job/146384628403) | 通过 | 通过 | 381,152 B |
+
+Rust 版 Windows EXE 从 C 基线的 119,296 B 增至 171,008 B，macOS 可执行文件从 52,160 B 增至 381,152 B。两种部署方式的读取进程均随会话释放而退出。
+
 ## 复现
 
 在仓库根目录使用 Python 3 和 `psutil==7.0.0`；Windows、macOS 还需要 clang 和平台 SDK。下列运行会替换剪贴板内容，使用专用桌面。桌面脚本输出 `RUNTIME_RESULT` JSON，包含请求结果、原始字节单位的 RSS、线程及 FD / 句柄数和各类延迟分位数。iOS 应用将恢复事件写入日志。
