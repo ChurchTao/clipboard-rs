@@ -36,7 +36,7 @@ Async callers use `clipboard_rs::Clipboard` and await the same I/O methods. Bloc
 
 Keep the publishing session alive on X11 and Wayland so other processes can paste. Linux builds enable both backends by default. iOS may prompt for permission when reading content copied by another application.
 
-Windows and macOS use a helper process for reads that can stall on another application. Building the helper requires a C compiler and the Windows SDK on Windows, or Clang and the macOS SDK on macOS. Applications can ship a signed helper using the build-time `CLIPBOARD_RS_READER_PATH` setting. [Helper deployment details](README_ZH.md#windows-与-macos-的原生读取)
+Windows and macOS use a helper process for reads that can stall on another application. Cargo builds the Rust helper with the application target and its normal system linker and SDK. Applications can ship a signed helper using the build-time `CLIPBOARD_RS_READER_PATH` setting. [Helper deployment details](README_ZH.md#windows-与-macos-的原生读取)
 
 ## Verify and migrate
 

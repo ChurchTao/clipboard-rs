@@ -17,7 +17,7 @@
 
 - [ ] 核对 crates.io 的 crate 名和版本、Git 标签及 GitHub Release，确认 `clipboard-rs 1.0.0-alpha.1` 和 `v1.0.0-alpha.1` 对应同一个发布版本。更新 changelog 的发布日期和发布说明。 [Changelog](../CHANGELOG.md)
 - [ ] 在准备正式发布的提交中将 `package.publish` 设为 `["crates-io"]`。PR 审查通过并合并后，记录最终发布提交，在该提交上确认完整 CI 通过。Windows 与 macOS 的打包任务应验证该提交的 `.crate`，保留日志中的 SHA-256 和辅助进程启动结果。 [CI 工作流](../.github/workflows/test.yml)
-- [ ] 在最终发布提交上，从仓库根目录运行 `cargo +1.88.0 publish --dry-run --registry crates-io --features image`。确认包验证通过，并检查源码、构建脚本、`native/reader.c`、许可证、README 和迁移文档均在包中。 [Cargo 发布命令](https://doc.rust-lang.org/cargo/commands/cargo-publish.html)
+- [ ] 在最终发布提交上，从仓库根目录运行 `cargo +1.88.0 publish --dry-run --registry crates-io --features image`。确认包验证通过，并检查源码、构建脚本、`reader/` 下的 Rust 辅助程序源码及 Cargo 模板、许可证、README 和迁移文档均在包中。 [Cargo 发布命令](https://doc.rust-lang.org/cargo/commands/cargo-publish.html)
 - [ ] 维护者在最终提交上执行 `cargo +1.88.0 publish --registry crates-io --features image`。上传后查询注册表，确认预发行版本可见。若 Cargo 等待索引时超时，先查版本状态再决定是否重试。 [Cargo 发布命令](https://doc.rust-lang.org/cargo/commands/cargo-publish.html)
 - [ ] 在同一个发布提交创建并推送标签 `v1.0.0-alpha.1`，用准备好的说明创建 GitHub **pre-release**。添加已验证的 crates.io 版本链接。 [GitHub 发布说明](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository)
 - [ ] 用新建下游项目从 crates.io 安装 `clipboard-rs = "=1.0.0-alpha.1"`，确认文档链接和注册表依赖解析正常，将最终提交、CI、crate 和 GitHub Release 链接回填到 PR。

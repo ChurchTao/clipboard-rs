@@ -14,6 +14,7 @@ jobs:
           toolchain: stable
           components: rustfmt
       - run: cargo fmt --all -- --check
+      - run: rustfmt --edition 2021 --check reader/main.rs
 
   clippy:
     strategy:

@@ -34,11 +34,11 @@ fn main() -> std::io::Result<()> {
 	// Keep nested Cargo's stdout off the parent build-script directive stream.
 	let built = cargo.output()?;
 	if !built.status.success() {
-		return Err(std::io::Error::other(format!(
-			"building the Rust clipboard reader failed:\n{}\n{}",
-			String::from_utf8_lossy(&built.stdout),
-			String::from_utf8_lossy(&built.stderr)
-		)));
+		eprint!("{}", String::from_utf8_lossy(&built.stdout));
+		eprint!("{}", String::from_utf8_lossy(&built.stderr));
+		return Err(std::io::Error::other(
+			"building the Rust clipboard reader failed",
+		));
 	}
 
 	let name = if os == "windows" {

@@ -27,7 +27,7 @@ clipboard-rs 1.0 引入新的剪贴板会话 API，覆盖 Windows、macOS、X11�
 
 读取外部应用提供的载荷可能卡在系统调用里。Windows 和 macOS 用独立辅助进程隔离这部分取数，同一进程中的会话共享它。读取超时后，库回收自己的辅助进程，后续读取可以重新启动它。写入仍由应用进程提交。
 
-构建 Windows 目标需要 C 编译器及 Windows SDK，构建 macOS 目标需要支持 Objective-C 的 Clang 和 macOS SDK。默认构建将辅助程序嵌入库，运行时将它解包到临时目录并按需启动。发布的 crate 包含用于构建辅助程序的源码。
+Cargo 用应用目标的 Rust 工具链和常规系统链接器、SDK 构建辅助程序。Windows 复用 `clipboard-win`，macOS 复用 `objc2` 和 `objc2-app-kit`。默认构建将辅助程序嵌入库，运行时将它解包到临时目录并按需启动。发布的 crate 包含辅助程序的 Rust 源码和构建模板。
 
 若应用需要签名或运行环境限制从临时目录执行，可将辅助程序随应用一起分发。
 

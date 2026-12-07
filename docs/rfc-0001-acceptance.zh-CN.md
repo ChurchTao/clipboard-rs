@@ -161,9 +161,11 @@ Rust 1.88.0 在 Linux 通过 `cargo check --all-features --all-targets`，覆盖
 
 ### 打包产物的 Windows 与 macOS 下游验收
 
-每个平台在 Rust 1.88.0 上用 `cargo package --features image` 生成并验证 `.crate`。测试再次解包到独立临时目录，新建只有一个库依赖的 Rust 应用，依赖路径指向解包目录。测试检查包内包含 `build.rs`、`native/reader.c` 和文档。验收只在本地和 CI 生成包，`publish = false`。
+每个平台在 Rust 1.88.0 上用 `cargo package --features image` 生成并验证 `.crate`。测试再次解包到独立临时目录，新建只有一个库依赖的 Rust 应用，依赖路径指向解包目录。测试检查包内包含构建脚本、辅助程序源码和文档。验收只在本地和 CI 生成包，`publish = false`。
 
 每种部署方式都由写入进程一次提交同一项的文本与 HTML 片段，进程退出后由另一进程逐项比对两种表示。独立读取进程会走真实原生取数，包括 macOS。测试读取实际辅助进程的可执行文件路径，验证默认解包的程序与构建产物相同，指定路径的程序从应用侧 `helpers/` 启动，并确认释放最后一个会话后子进程退出。
+
+以下是 C/Objective-C 辅助程序的首次打包基线。
 
 | 原生 runner | 辅助程序大小 | 默认内嵌 | 随应用分发 | 会话释放 |
 | --- | ---: | --- | --- | --- |

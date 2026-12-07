@@ -45,7 +45,7 @@ X11 和 Wayland 上要保留至少一个会话句柄，让其他进程可以粘�
 
 macOS 对本进程刚发布的表示保留一份不可变快照。只有系统 `changeCount` 仍与该次发布一致时才从快照复制载荷，并照常在读取后核对代次。其他进程的数据由辅助进程读取。
 
-构建 Windows 目标需要 C 编译器与 Windows SDK，构建 macOS 目标需要支持 Objective-C 的 Clang 与 macOS SDK。Cargo 默认把生成的辅助程序嵌入库，运行时解包到临时目录执行。需要签名或限制临时目录执行的应用，可在**构建库时**设置 `CLIPBOARD_RS_READER_PATH`，从该 crate 的 Cargo `OUT_DIR` 取出 `clipboard-rs-reader.exe`（Windows）或 `clipboard-rs-reader`（macOS），随应用一起签名、分发。相对路径以应用主程序所在目录为起点，例如 macOS 可用 `../Helpers/clipboard-rs-reader`。辅助程序需要同一用户和图形会话的剪贴板访问权限。
+Windows 辅助程序复用 `clipboard-win`，macOS 辅助程序复用 `objc2` 和 `objc2-app-kit`。Cargo 使用应用目标的 Rust 工具链以及该目标常规的系统链接器和 SDK，将生成的辅助程序嵌入库，运行时解包到临时目录执行。辅助程序源码随 crate 分发，构建时复用已下载的 Rust 依赖。需要签名或限制临时目录执行的应用，可在**构建库时**设置 `CLIPBOARD_RS_READER_PATH`，从该 crate 的 Cargo `OUT_DIR` 取出 `clipboard-rs-reader.exe`（Windows）或 `clipboard-rs-reader`（macOS），随应用一起签名、分发。相对路径以应用主程序所在目录为起点，例如 macOS 可用 `../Helpers/clipboard-rs-reader`。辅助程序需要同一用户和图形会话的剪贴板访问权限。
 
 ## 验证
 

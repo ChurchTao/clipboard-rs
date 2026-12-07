@@ -1,5 +1,5 @@
 // One synchronous payload request at a time in a disposable process.
-use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
 
 #[cfg(target_os = "macos")]
 #[path = "macos.rs"]
