@@ -109,6 +109,27 @@ jobs:
           toolchain: 1.88.0
       - run: rustc --version && cargo check --all-features --all-targets
 
+      - name: Measure build failures on Rust 1.87 before the manifest version gate
+        run: |
+          rustup toolchain install 1.87.0 --profile minimal
+          rustc +1.87.0 --version
+          scratch=$(mktemp -d)
+          git archive HEAD | tar -x -C "$scratch"
+          cd "$scratch"
+          sed -i '/^rust-version = /d' Cargo.toml
+          if cargo +1.87.0 check --lib --no-default-features --features x11 > x11.log 2>&1; then
+            echo "X11 unexpectedly built with Rust 1.87"
+            exit 1
+          fi
+          cat x11.log
+          rg 'slice_as_chunks' x11.log
+          if cargo +1.87.0 check --lib --features image > image.log 2>&1; then
+            echo "The image feature unexpectedly built with Rust 1.87"
+            exit 1
+          fi
+          cat image.log
+          rg 'image@0\.25\.10 requires rustc 1\.88\.0' image.log
+
   release-package:
     strategy:
       fail-fast: false
