@@ -15,7 +15,6 @@ struct Publication {
 	items: Vec<HashMap<String, Arc<Vec<u8>>>>,
 }
 
-#[derive(Default)]
 struct BoardState {
 	sessions: usize,
 	publication: Option<Publication>,
@@ -72,7 +71,18 @@ impl Drop for Mac {
 		let mut state = BOARD.lock();
 		state.sessions -= 1;
 		if state.sessions == 0 {
-			state.publication = None;
+			// Keep the existing file URL fallback for a later session in this
+			// process. AppKit can withhold URLs to nonexistent files from a helper.
+			state.publication = state.publication.take().filter(|own| {
+				own.items
+					.iter()
+					.any(|item| item.contains_key("public.file-url"))
+			});
+			if let Some(own) = &mut state.publication {
+				for item in &mut own.items {
+					item.retain(|name, _| name == "public.file-url");
+				}
+			}
 		}
 	}
 }

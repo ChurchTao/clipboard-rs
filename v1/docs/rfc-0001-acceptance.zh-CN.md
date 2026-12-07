@@ -30,9 +30,9 @@
 
 第一轮加入公开读截止时间后，Windows 和 macOS 分别在 251.495 和 317.564 ms 返回 `Timeout`，但提供方仍存活时，紧接着的写和读也超时。只有提供方退出后原会话才能继续使用。X11 和 Wayland 当时已经能立即恢复。[第一轮原生记录](https://github.com/ChurchTao/clipboard-rs/actions/runs/47637791077)
 
-本轮让 Windows 和 macOS 会话共享一个按需启动的原生读进程。读取超时后库终止并回收自己的读进程，让原会话的工作线程继续处理请求。macOS 在等待外部取数时释放宿主内的 AppKit 锁。Windows 在原生访问前让本进程的会话公平排队，复制载荷后再解码文本。
+第一轮隔离改动让 Windows 和 macOS 会话共享一个按需启动的原生读进程。读取超时后库终止并回收自己的读进程，让原会话的工作线程继续处理请求。macOS 在等待外部取数时释放宿主内的 AppKit 锁。Windows 在原生访问前让本进程的会话公平排队，复制载荷后再解码文本。
 
-测试先做一次正常文本往返以预热读服务，再启用外部提供方。计时会话的超时保持为 250 ms。Windows 和 macOS 要求读返回时外部渲染回调已进入。之后同一会话必须写入 `recovered` 并逐字读回；控制进程确认提供方仍存活，才终止它。Windows 和 macOS 还按 PID 检查原读进程已经退出，且只有一个新读进程。45 秒看门狗介入或读回内容不符都会使测试失败。
+该轮测试先做一次正常文本往返以预热读服务，再启用外部提供方。计时会话的超时保持为 250 ms。Windows 和 macOS 要求读返回时外部渲染回调已进入。之后同一会话必须写入 `recovered` 并逐字读回；控制进程确认提供方仍存活，才终止它。Windows 和 macOS 还按 PID 检查原读进程已经退出，且只有一个新读进程。45 秒看门狗介入或读回内容不符都会使测试失败。
 
 | 后端 | 读到 `Timeout`（ms） | 原会话写成功（ms） | 原会话读回新值（ms） | 提供方退出后写 / 读（ms） |
 | --- | ---: | ---: | ---: | ---: |
@@ -92,7 +92,7 @@ iPhone 模拟器连续两轮通过。两轮均记录为 `controlled`，即 UIKit
 
 一写三读最初在 macOS runner 上触发了进程崩溃。本机使用私有命名粘贴板独立复现，崩溃栈经过 `NSPasteboardItem.types` 和 `NSPasteboard` 的类型缓存更新。macOS 后端现在协调多个会话和轮询器对 AppKit 粘贴板的访问，等待访问时也检查截止时间。[首次并发运行](https://github.com/ChurchTao/clipboard-rs/actions/runs/47637249604)
 
-## Windows 写尾延迟与隔离后的复测
+## Windows 并发写尾延迟与首次隔离后的复测
 
 基线的一写三读负载中，三个读者为枚举格式和获取内容反复打开系统剪贴板，写者遇到占用后休眠 2 ms 再试。诊断构建把写入拆成获取剪贴板之前的等待和持有剪贴板的时间。在 860 次写入里，670 次至少重试一次，最多重试 141 次。完整写 P99 为 198.924 ms，等待 P99 为 **197.837 ms**，持有 P99 为 **0.355 ms**。这复现了基线 235.991 ms 尾延迟的来源。各列是独立分位数。[修复前的锁计时](https://github.com/ChurchTao/clipboard-rs/actions/runs/47647340891/job/146075187853)
 
@@ -116,6 +116,38 @@ Windows 一写三读的完整写 P99 从 **235.991 ms** 降到 **1.712 ms**，�
 macOS 并发读取的完整分布为 148,731 次 ok、5,451 次 changed。宿主和取数进程对同一代次的观察短暂不一致时，后端在原截止时间内重新核对；宿主已观察到替换时返回 `Changed`。
 
 同一 Windows 负载在前四次移除诊断后的原生运行中分别得到 1.112、1.687、1.714 和 1.208 ms 的完整写 P99。每个分位数均独立计算。[第一次](https://github.com/ChurchTao/clipboard-rs/actions/runs/47648555725/job/146079094244) · [第二次](https://github.com/ChurchTao/clipboard-rs/actions/runs/47648721745/job/146079605453) · [第三次](https://github.com/ChurchTao/clipboard-rs/actions/runs/47649144675/job/146080931917) · [第四次](https://github.com/ChurchTao/clipboard-rs/actions/runs/47649542584/job/146082203985)
+
+## Windows 覆盖无响应所有者的首次写入
+
+这与一写三读的锁争用是两种负载。诊断提交 `5525cd8` 使用同一个卡在 `WM_RENDERFORMAT` 的独立提供方，分别计时进程内排队、打开剪贴板、清空并转移所有权、写入格式和关闭剪贴板。第一行是读超时后的首次覆盖，第二行是提供方退出后同一会话的写入。两次写入均读回新值。
+
+各列单位为 ms。
+
+| 场景 | 进程内排队 | OpenClipboard | EmptyClipboard | SetClipboardData（含分配与复制） | CloseClipboard |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 提供方仍卡住 | 0.0004 | 0.0090 | 5002.7994 | 0.0463 | 0.1079 |
+| 提供方退出后 | 0.0005 | 0.0089 | 0.0630 | 0.0248 | 0.0796 |
+
+约 5 秒发生在 `EmptyClipboard`。上一所有者卡在渲染回调时无法正常处理窗口消息。Win32 在清空时向上一所有者发送 `WM_DESTROYCLIPBOARD`，清理旧数据并转移所有权。`EmptyClipboard` 没有调用方可配置的超时，5 秒是本次系统与用例的实测值。[Windows 原生分段日志](https://github.com/ChurchTao/clipboard-rs/actions/runs/47735490639/job/146354431963) · [Win32 剪贴板所有权](https://learn.microsoft.com/en-us/windows/win32/dataxchg/clipboard-operations) · [EmptyClipboard](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-emptyclipboard)
+
+现有公开 Win32 接口下，未找到既缩短这段等待又保留写入结果语义的路径。`SetClipboardData` 要求调用方持有剪贴板并拥有它，替换仍需先清除旧表示。若在原生提交未结束时就返回超时，调用者仍可能在之后看到剪贴板变更，也无法知道哪些格式实际提交。仅调用 `OleSetClipboard` 会发布延迟渲染的数据对象，仍需 `OleFlushClipboard` 才能将数据独立留在系统里。Windows 保留原生提交结束后再返回的行为。[SetClipboardData](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setclipboarddata) · [OleSetClipboard](https://learn.microsoft.com/en-us/windows/win32/api/ole2/nf-ole2-olesetclipboard) · [OleFlushClipboard](https://learn.microsoft.com/en-us/windows/win32/api/ole2/nf-ole2-oleflushclipboard)
+
+## macOS 并发写尾延迟与零空读复测
+
+上一版为了避免辅助进程在 `clearContents` 与 `writeObjects` 之间读到空内容，本进程发布的载荷在取数时也持有宿主的粘贴板锁。写者因此要等正在进行的辅助进程往返。诊断提交复现了 **76.337 ms** 的完整写 P99。预热与测量共 2,670 次写入，等待宿主锁 P99 为 **83.398 ms**，持锁执行原生写入 P99 为 **1.181 ms**。锁内辅助进程往返有 108 次超过 2 ms，最长 29.235 ms。阶段计时包含预热，完整 API 分位数取测量窗口，各列独立计算。[macOS 锁诊断日志](https://github.com/ChurchTao/clipboard-rs/actions/runs/47735490639/job/146354432073)
+
+优化后，同一进程已完成发布的载荷只保留一份按项、格式和系统代次索引的不可变快照。读取在宿主锁内核对代次并取得载荷引用，释放锁后复制。既有的读取完成后代次核对仍然生效，发现覆盖返回 `Changed`。外部载荷继续由辅助进程读取，写入继续通过 AppKit 发布。最后一个会话关闭时释放新增缓存，文件 URL 保留先前按代次回读的行为。[Apple changeCount](https://developer.apple.com/documentation/appkit/nspasteboard/changecount?language=objc)
+
+同样使用 macOS 26.7.2 arm64 runner 和 release 构建。仍是 64 KiB 文本、5 秒预热，并发测 30 秒，串行测 60 秒。[优化后原生复测](https://github.com/ChurchTao/clipboard-rs/actions/runs/47735634213/job/146354898568)
+
+| 负载 | 成功写 / 成功读 | 写 P99 / P99.9（ms） | 读 P99 / P99.9（ms） | RSS 起 / 峰 / 末（MiB） |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 串行 60 s | 177,182 / 177,182 | 0.958 / 2.545 | 0.283 / 0.708 | 16.50 / 16.64 / 16.58 |
+| 一写三读 30 s | 3,212 / 876,443 | 20.402 / 38.501 | 0.567 / 8.262 | 16.83 / 17.03 / 16.91 |
+
+并发写 P99 从 **71.046 ms 降至 20.402 ms**。读者成功 876,443 次，返回 `Changed` 4,752 次，**空读、读超时和写失败均为 0**。该负载只读本进程发布的数据，未启动辅助进程，表中 RSS 即宿主 RSS。
+
+无响应提供方用例先由另一个进程写入预热文本，确保真的启动了原生读辅助进程。试验读取在 272.838 ms 返回 `Timeout`，原会话写入用时 2.012 ms，读回用时 0.444 ms。控制进程确认旧辅助进程已退出，且独立的读取进程从系统粘贴板读到了新值，此时外部提供方仍卡在回调里。
 
 ## 复现
 

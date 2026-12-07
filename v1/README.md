@@ -34,7 +34,9 @@ X11 和 Wayland 上要保留至少一个会话句柄，让其他进程可以粘�
 
 ## Windows 与 macOS 的原生读取
 
-可能触发外部延迟渲染的取数操作在辅助进程中执行。首次读取按需启动，同一进程中的会话共享它。读取超时或调用方取消后，库会回收正在取数的辅助进程；后续读取可重新启动它。超时预算包含排队和冷启动。写入开始原生提交后会等待最终结果。
+可能触发外部延迟渲染的取数操作在辅助进程中执行。首次需要原生取数时按需启动，同一进程中的会话共享它。读取超时或调用方取消后，库会回收正在取数的辅助进程；后续读取可重新启动它。超时预算包含排队和冷启动。写入开始原生提交后会等待最终结果。Windows 的 `EmptyClipboard` 可能等待未响应的前一所有者，实测见[验收记录](docs/rfc-0001-acceptance.zh-CN.md)。
+
+macOS 对本进程刚发布的表示保留一份不可变快照。只有系统 `changeCount` 仍与该次发布一致时才从快照复制载荷，并照常在读取后核对代次。其他进程的数据由辅助进程读取。
 
 构建 Windows 目标需要 C 编译器与 Windows SDK，构建 macOS 目标需要支持 Objective-C 的 Clang 与 macOS SDK。Cargo 默认把生成的辅助程序嵌入库，运行时解包到临时目录执行。需要签名或限制临时目录执行的应用，可在**构建库时**设置 `CLIPBOARD_RS_READER_PATH`，从该 crate 的 Cargo `OUT_DIR` 取出 `clipboard-rs-reader.exe`（Windows）或 `clipboard-rs-reader`（macOS），随应用一起签名、分发。相对路径以应用主程序所在目录为起点，例如 macOS 可用 `../Helpers/clipboard-rs-reader`。辅助程序需要同一用户和图形会话的剪贴板访问权限。
 
