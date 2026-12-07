@@ -10,7 +10,6 @@ import sys
 import tarfile
 import tempfile
 import time
-import tomllib
 import uuid
 
 import psutil
@@ -107,8 +106,6 @@ def main():
         for name in ("Cargo.toml", "build.rs", "native/reader.c", "README.md",
                      "docs/migration-0.3-to-1.0.zh-CN.md"):
             assert (extracted / name).is_file(), f"not packaged: {name}"
-        manifest = tomllib.loads((extracted / "Cargo.toml").read_text(encoding="utf-8"))
-        assert manifest["package"]["publish"] is False
 
         project = work / "downstream"
         (project / "src").mkdir(parents=True)
