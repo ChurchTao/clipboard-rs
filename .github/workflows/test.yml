@@ -1,65 +1,101 @@
-name: Test
-
+name: Clipboard session contract
 on:
   push:
-    branches:
-      - master
-    paths:
-      - '.github/workflows/test.yml'
-      - 'src/**/*.rs'
-      - 'tests/**/*.rs'
-      - 'Cargo.toml'
+    branches: [master]
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    branches:
-      - '**'
-    paths:
-      - '.github/workflows/test.yml'
-      - 'src/**/*.rs'
-      - 'tests/**/*.rs'
-      - 'Cargo.toml'
 
 jobs:
   rustfmt:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: stable
           components: rustfmt
-      - uses: actions/checkout@v4
-      - name: Check formatting
-        run: cargo fmt --all -- --check
+      - run: cargo fmt --all -- --check
 
   clippy:
-    needs: rustfmt
-    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
-        # os: [macos-latest, windows-latest]
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
+      - uses: actions/checkout@v4
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: stable
           components: clippy
-      - uses: actions/checkout@v4
-
-      - name: Run `cargo clippy`
-        run: cargo clippy --all -- -D warnings
+      - run: cargo clippy --features image --all-targets -- -D warnings
 
   test:
-    needs: clippy
-    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-        # No Linux test for now as it just fails due to not having a desktop environment.
-        os: [macos-latest, windows-latest]
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
+      - uses: actions/checkout@v4
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: stable
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Run `cargo test`
-        run: cargo test --all
+      - run: cargo test --lib --no-default-features
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth xclip
+          xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" cargo test --no-default-features --features x11,image -- --include-ignored --test-threads=1
+          WAYLAND_DISPLAY=/missing-clipboard-rs-wayland xvfb-run -a cargo test --test session auto_falls_back_without_a_named_seat -- --exact --ignored
+          CLIPBOARD_RS_TEST_NO_XFIXES=1 xvfb-run -a -s "-extension XFIXES -noreset" cargo test --no-default-features --features x11 --test session x11_without_xfixes_keeps_clipboard_io -- --exact
+      - if: runner.os != 'Linux'
+        run: cargo test --features image -- --include-ignored --test-threads=1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install psutil==7.0.0
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" python tests/runtime/measure.py x11
+      - if: runner.os == 'macOS'
+        run: python tests/runtime/measure.py macos
+      - if: runner.os == 'Windows'
+        run: python tests/runtime/measure.py windows
+
+  wayland:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: stable
+      - run: sudo apt-get update && sudo apt-get install -y sway wl-clipboard
+      - run: tests/with-sway.sh cargo test --no-default-features --features wayland,image -- --include-ignored --test-threads=1
+
+      - run: tests/with-sway.sh bash -c 'CLIPBOARD_RS_TEST_EXIT_SWAY="$SWAYSOCK" cargo test --no-default-features --features wayland --test session disconnected_wayland_subscription_ends_after_one_error -- --exact'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install psutil==7.0.0
+      - run: tests/with-sway.sh python tests/runtime/measure.py wayland
+
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: stable
+          target: aarch64-apple-ios,aarch64-apple-ios-sim
+          components: clippy
+      - run: cargo check --target aarch64-apple-ios --no-default-features
+      - run: cargo clippy --target aarch64-apple-ios-sim --features image -- -D warnings
+      - name: Link the SwiftUI probe for a physical iPhone
+        run: |
+          cargo build --manifest-path tests/ios-app/Cargo.toml --target-dir target/ios-device --target aarch64-apple-ios
+          xcrun --sdk iphoneos swiftc -emit-library -target arm64-apple-ios16.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -import-objc-header tests/ios-app/device/Probe.h tests/ios-app/device/ContentView.swift target/ios-device/aarch64-apple-ios/debug/libios_session_test.a -framework UIKit -framework Foundation -framework CoreFoundation -o "$RUNNER_TEMP/libProbe.dylib"
+      - run: tests/ios-app/run.sh

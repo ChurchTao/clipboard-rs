@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.0.0-alpha.1 (unreleased)
+
+- Introduces blocking and async clipboard sessions, ordered items with multiple
+  representations, and cancellable subscriptions on Windows, macOS, X11,
+  Wayland, and iOS.
+- The 1.0 crate builds from the repository root. See the
+  [0.3.x migration guide](docs/migration-0.3-to-1.0.zh-CN.md).
+
 ## v0.3.6 (2026-12-06) [released]
 
 - Update the Windows backend to depend on `windows` 0.62. [#88](https://github.com/ChurchTao/clipboard-rs/pull/88)

@@ -1,10 +1,10 @@
 # 从 clipboard-rs 0.3.x 迁移到 1.0 会话 API
 
-本指南对应仓库中 `v1/` 的 `1.0.0-alpha.1`。根目录仍是 0.3.x。先在下游应用中把依赖指到同一 checkout 的 `v1` 子目录。以下示例假设两个项目互为同级目录。
+本指南对应仓库根目录的 `1.0.0-alpha.1`。下游应用可将依赖指向包含 1.0 的 checkout 根目录。以下示例假设两个项目互为同级目录。旧版源码和用法见 [v0.3.6](https://github.com/ChurchTao/clipboard-rs/tree/v0.3.6)。
 
 ```toml
 [dependencies]
-clipboard-rs = { path = "../clipboard-rs/v1" }
+clipboard-rs = { path = "../clipboard-rs" }
 ```
 
 0.3.x 根包声明的 Rust 1.67 最低版本不适用于此 alpha。当前 CI 使用 stable，项目尚未给 1.0 固定最低 Rust 版本。

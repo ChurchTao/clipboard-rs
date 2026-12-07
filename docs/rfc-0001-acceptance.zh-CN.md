@@ -1,6 +1,6 @@
 # RFC 0001 验收记录
 
-本记录适用于 PR #93 的 1.0 alpha。以 [已接受 RFC](../../docs/rfcs/0001-clipboard-api.zh-CN.md) 第 8 节的六组用例为主线。原生桌面测试使用专用 Windows、macOS、Xvfb 和双 seat 无头 Sway。iOS 自动化运行于 UIKit 模拟器应用，授权另列真机用例。[CI 工作流](../../.github/workflows/session.yml)
+本记录适用于 PR #93 的 1.0 alpha。以 [已接受 RFC](rfcs/0001-clipboard-api.zh-CN.md) 第 8 节的六组用例为主线。原生桌面测试使用专用 Windows、macOS、Xvfb 和双 seat 无头 Sway。iOS 自动化运行于 UIKit 模拟器应用，授权另列真机用例。[CI 工作流](../.github/workflows/test.yml)
 
 ## 冻结的行为与测试
 
@@ -151,7 +151,7 @@ macOS 并发读取的完整分布为 148,731 次 ok、5,451 次 changed。宿主
 
 ## 复现
 
-在 `v1/` 下使用 Python 3 和 `psutil==7.0.0`；Windows、macOS 还需要 clang 和平台 SDK。下列运行会替换剪贴板内容，使用专用桌面。桌面脚本输出 `RUNTIME_RESULT` JSON，包含请求结果、原始字节单位的 RSS、线程及 FD / 句柄数和各类延迟分位数。iOS 应用将恢复事件写入日志。
+在仓库根目录使用 Python 3 和 `psutil==7.0.0`；Windows、macOS 还需要 clang 和平台 SDK。下列运行会替换剪贴板内容，使用专用桌面。桌面脚本输出 `RUNTIME_RESULT` JSON，包含请求结果、原始字节单位的 RSS、线程及 FD / 句柄数和各类延迟分位数。iOS 应用将恢复事件写入日志。
 
 ```sh
 python tests/runtime/measure.py windows
@@ -171,4 +171,4 @@ tests/ios-app/run.sh
 | 生命周期与运行环境 | 已在 UIKit 模拟器验证两轮后台挂起及前台恢复。真机锁屏、被系统终止后重新启动仍属不同的生命周期。Wayland CI 只覆盖 runner 上协商出的协议和 compositor，未把 ext 与 wlr 分别固定为 CI 矩阵 |
 | 负载与性能 | 已记录串行和并发读写的吞吐、采样 RSS、线程与句柄、P99 与 P99.9。结果是固定文本大小与 hosted runner 上的基线。小时级内存趋势、大型图像、多文件及不同硬件的性能门槛仍需单独测量 |
 
-运行命令见 [v1 验证说明](../README.md#验证)。桌面集成测试会替换系统剪贴板，请在独立桌面运行。
+运行命令见 [验证说明](../README_ZH.md#验证)。桌面集成测试会替换系统剪贴板，请在独立桌面运行。

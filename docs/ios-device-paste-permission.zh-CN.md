@@ -9,13 +9,13 @@
    ```sh
    rustup target add aarch64-apple-ios
    IPHONEOS_DEPLOYMENT_TARGET=16.0 cargo build \
-     --manifest-path v1/tests/ios-app/Cargo.toml --target aarch64-apple-ios \
-     --target-dir v1/target/ios-device --release
+     --manifest-path tests/ios-app/Cargo.toml --target aarch64-apple-ios \
+     --target-dir target/ios-device --release
    ```
 
 2. 用 Xcode 新建 **iOS → App**，选 SwiftUI、Swift，将最低系统版本设为 16.0 或与设备兼容的更高版本。给应用起一个容易辨认的名字（例如 PasteProbe），使用专用 Bundle ID，在 Signing & Capabilities 选自己的 Team。
 3. 用仓库里的 [ContentView.swift](../tests/ios-app/device/ContentView.swift) 替换模板中的同名文件，保留模板的 App 入口。将 [Probe.h](../tests/ios-app/device/Probe.h) 复制到工程。在目标的 Build Settings → Objective-C Bridging Header 填入它相对于工程文件所在目录的路径，如 `PasteProbe/Probe.h`。
-4. 在目标的 Build Phases → Link Binary With Libraries 中加入 `v1/target/ios-device/aarch64-apple-ios/release/libios_session_test.a`，以及 UIKit、Foundation、CoreFoundation。连接并信任手机，根据设备提示启用 Developer Mode，选该手机为运行目标后运行。首页应看到“读取剪贴板”和“写入本应用对照标记”。模拟器 CI 的 `main.m` 会自动写剪贴板，请给真机工程保留上述 SwiftUI 入口。[Apple 的真机运行说明](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices)
+4. 在目标的 Build Phases → Link Binary With Libraries 中加入 `target/ios-device/aarch64-apple-ios/release/libios_session_test.a`，以及 UIKit、Foundation、CoreFoundation。连接并信任手机，根据设备提示启用 Developer Mode，选该手机为运行目标后运行。首页应看到“读取剪贴板”和“写入本应用对照标记”。模拟器 CI 的 `main.m` 会自动写剪贴板，请给真机工程保留上述 SwiftUI 入口。[Apple 的真机运行说明](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices)
 
 ## 依次执行并记录
 
