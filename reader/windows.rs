@@ -67,10 +67,10 @@ pub(super) fn read(request: &Request, output: &mut impl Write) -> io::Result<()>
 	let clipboard = loop {
 		match Clipboard::new() {
 			Ok(clipboard) => break clipboard,
-			Err(e) if e.raw_code() == ERROR_ACCESS_DENIED => {
+			Err(e) if e.raw_code() as u32 == ERROR_ACCESS_DENIED => {
 				thread::sleep(Duration::from_millis(2))
 			}
-			Err(e) => return respond(output, NATIVE_ERROR, u64::from(e.raw_code()), &[]),
+			Err(e) => return respond(output, NATIVE_ERROR, u64::from(e.raw_code() as u32), &[]),
 		}
 	};
 	let result = if request.revision != 0
