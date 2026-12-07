@@ -99,3 +99,35 @@ jobs:
           cargo build --manifest-path tests/ios-app/Cargo.toml --target-dir target/ios-device --target aarch64-apple-ios
           xcrun --sdk iphoneos swiftc -emit-library -target arm64-apple-ios16.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -import-objc-header tests/ios-app/device/Probe.h tests/ios-app/device/ContentView.swift target/ios-device/aarch64-apple-ios/debug/libios_session_test.a -framework UIKit -framework Foundation -framework CoreFoundation -o "$RUNNER_TEMP/libProbe.dylib"
       - run: tests/ios-app/run.sh
+
+  msrv-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: 1.88.0
+      - run: rustc --version && cargo check --all-features --all-targets
+
+  release-package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: 1.88.0
+      - if: runner.os == 'macOS'
+        name: Check iOS device target at the minimum Rust version
+        run: |
+          rustup target add aarch64-apple-ios
+          cargo check --target aarch64-apple-ios --all-features
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install psutil==7.0.0
+      - run: python tests/release/package_smoke.py
