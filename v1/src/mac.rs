@@ -12,19 +12,37 @@ use std::{collections::HashMap, sync::mpsc, time::Duration};
 
 struct Publication {
 	revision: u64,
-	file_urls: HashMap<usize, Vec<u8>>,
+	items: Vec<HashMap<String, Arc<Vec<u8>>>>,
+}
+
+#[derive(Default)]
+struct BoardState {
+	sessions: usize,
+	publication: Option<Publication>,
+}
+
+impl BoardState {
+	fn observe(&mut self, revision: u64) -> Option<&Publication> {
+		if self
+			.publication
+			.as_ref()
+			.is_some_and(|own| own.revision != revision)
+		{
+			self.publication = None;
+		}
+		self.publication.as_ref()
+	}
 }
 
 // AppKit shares a mutable type cache between sessions and their monitors.
-// The system may withhold file URLs (e.g. a not-yet-created path) from a
-// different process. Preserve the publishing process's own representation
-// for precisely the generation returned by clearContents.
-static PROFILE: std::sync::LazyLock<bool> =
-	std::sync::LazyLock::new(|| std::env::var_os("CLIPBOARD_RS_MAC_WRITE_PROFILE").is_some());
+// Keep one snapshot of eagerly published data, tied to the native generation.
+// Payload copies and foreign rendering can then run outside the AppKit lock.
+static BOARD: parking_lot::FairMutex<BoardState> = parking_lot::FairMutex::new(BoardState {
+	sessions: 0,
+	publication: None,
+});
 
-static BOARD: parking_lot::FairMutex<Option<Publication>> = parking_lot::FairMutex::new(None);
-
-fn access(r: &Request<'_>) -> Result<parking_lot::FairMutexGuard<'static, Option<Publication>>> {
+fn access(r: &Request<'_>) -> Result<parking_lot::FairMutexGuard<'static, BoardState>> {
 	native_reader::acquire(&BOARD, r)
 }
 
@@ -36,10 +54,11 @@ pub(super) struct Mac {
 }
 impl Mac {
 	pub fn open(o: &Options) -> Result<Self> {
-		let _guard = access(&Request {
+		let mut state = access(&Request {
 			deadline: Instant::now() + o.timeout,
 			cancelled: &|| false,
 		})?;
+		state.sessions += 1;
 		Ok(Self {
 			board: NSPasteboard::generalPasteboard(),
 			reader: native_reader::NativeReader::shared(),
@@ -48,13 +67,21 @@ impl Mac {
 		})
 	}
 }
+impl Drop for Mac {
+	fn drop(&mut self) {
+		let mut state = BOARD.lock();
+		state.sessions -= 1;
+		if state.sessions == 0 {
+			state.publication = None;
+		}
+	}
+}
+
 impl Driver for Mac {
 	fn revision(&self, r: &Request<'_>) -> Result<u64> {
 		let mut guard = access(r)?;
 		let current = self.board.changeCount() as u64;
-		if guard.as_ref().is_some_and(|urls| urls.revision != current) {
-			*guard = None;
-		}
+		guard.observe(current);
 		Ok(current)
 	}
 	fn targets(&self, r: &Request<'_>) -> Result<Vec<Vec<Target>>> {
@@ -87,81 +114,66 @@ impl Driver for Mac {
 		limit: usize,
 		r: &Request<'_>,
 	) -> Result<Option<Vec<u8>>> {
-		let revision = self.revision(r)?;
+		let (revision, local) = {
+			let mut state = access(r)?;
+			let revision = self.board.changeCount() as u64;
+			let local = state
+				.observe(revision)
+				.and_then(|own| own.items.get(index))
+				.and_then(|item| item.get(&target.name))
+				.cloned();
+			(revision, local)
+		};
+		if let Some(data) = local {
+			if data.len() > limit {
+				return Err(too_large());
+			}
+			return Ok(Some(data.to_vec()));
+		}
+
 		loop {
-			let result = {
-				let guard = access(r)?;
-				if self.board.changeCount() as u64 != revision {
-					return Err(ClipboardError::Changed("offer was replaced".into()));
-				}
-				if let Some(own) = guard.as_ref().filter(|p| p.revision == revision) {
-					if let Some(bytes) = own
-						.file_urls
-						.get(&index)
-						.filter(|_| target.name == "public.file-url")
-					{
-						if bytes.len() > limit {
-							return Err(too_large());
-						}
-						return Ok(Some(bytes.clone()));
-					}
-					// Keep the helper from observing clearContents between two local
-					// eager publications. It runs outside the host even for local text.
-				} else {
-					// Foreign renderers may stall. Keep the host free to replace their data.
-					drop(guard);
-				}
-				let started = Instant::now();
-				let value = self
-					.reader
-					.read(revision, index as u64, &target.name, limit, r);
-				if *PROFILE && started.elapsed() > Duration::from_millis(2) {
-					eprintln!("MAC_SLOW_READ {}", started.elapsed().as_nanos());
-				}
-				value
-			};
-			if !matches!(result, Err(ClipboardError::Changed(_))) {
+			let result = self
+				.reader
+				.read(revision, index as u64, &target.name, limit, r);
+			if !matches!(result, Err(ClipboardError::Changed(_))) || self.revision(r)? != revision {
 				return result;
 			}
+			// The helper's AppKit client may observe a publication later than
+			// the host. Retry only the same revision within the same deadline.
 			std::thread::sleep(Duration::from_millis(1));
 		}
 	}
 	fn replace(&mut self, items: Vec<Vec<Payload>>, r: &Request<'_>) -> Result<()> {
 		autoreleasepool(|_| {
 			let mut objects = Vec::with_capacity(items.len());
-			let mut urls = HashMap::new();
+			let mut snapshot = Vec::with_capacity(items.len());
 			for values in items {
 				let item = NSPasteboardItem::new();
-				let mut mapped = HashMap::new();
+				let mut mapped: HashMap<String, Arc<Vec<u8>>> = HashMap::new();
 				for p in values {
 					let name = type_name(&p.format).to_owned();
 					if let Some(prior) = mapped.get(&name) {
-						if prior != &p.bytes {
+						if prior.as_slice() != p.bytes {
 							return Err(ClipboardError::InvalidInput(
 								"conflicting pasteboard types".into(),
 							));
 						}
 						continue;
 					}
-					if !item
-						.setData_forType(&NSData::with_bytes(&p.bytes), &NSString::from_str(&name))
-					{
+					let data = NSData::with_bytes(&p.bytes);
+					if !item.setData_forType(&data, &NSString::from_str(&name)) {
 						return Err(ClipboardError::InvalidData(
 							"pasteboard rejected representation".into(),
 						));
 					}
-					mapped.insert(name, p.bytes);
+					mapped.insert(name, Arc::new(p.bytes));
 				}
-				if let Some(bytes) = mapped.remove("public.file-url") {
-					urls.insert(objects.len(), bytes);
-				}
+				snapshot.push(mapped);
 				objects.push(ProtocolObject::from_retained(item));
 			}
 			let objects = NSArray::from_retained_slice(&objects);
-			let started = Instant::now();
-			let mut guard = access(r)?;
-			let acquired = Instant::now();
-			*guard = None;
+			let mut state = access(r)?;
+			state.publication = None;
 			let revision = self.board.clearContents() as u64;
 			if !objects.is_empty() && !self.board.writeObjects(&objects) {
 				return Err(ClipboardError::PartialWrite {
@@ -170,18 +182,10 @@ impl Driver for Mac {
 				});
 			}
 			if self.board.changeCount() as u64 == revision {
-				*guard = Some(Publication {
+				state.publication = Some(Publication {
 					revision,
-					file_urls: urls,
+					items: snapshot,
 				});
-			}
-			drop(guard);
-			if *PROFILE {
-				eprintln!(
-					"MAC_WRITE_TIMING {} {}",
-					(acquired - started).as_nanos(),
-					acquired.elapsed().as_nanos()
-				);
 			}
 			Ok(())
 		})
@@ -197,12 +201,13 @@ impl Driver for Mac {
 			.name("clipboard-pasteboard-watch".into())
 			.spawn(move || {
 				while let Err(mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(interval) {
-					let Some(guard) = BOARD.try_lock() else {
+					let Some(mut state) = BOARD.try_lock() else {
 						continue;
 					};
 					let next =
 						autoreleasepool(|_| NSPasteboard::generalPasteboard().changeCount() as u64);
-					drop(guard);
+					state.observe(next);
+					drop(state);
 					if next != last {
 						last = next;
 						publisher.notify()

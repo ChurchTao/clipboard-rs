@@ -3,6 +3,7 @@ use clipboard_rs::{blocking::Clipboard, Backend, ClipboardError, Format, Options
 use std::{
 	env, fs,
 	io::{self, BufWriter, Write},
+	process::Command,
 	sync::Barrier,
 	thread,
 	time::{Duration, Instant},
@@ -13,9 +14,21 @@ fn wait_for_controller() {
 	assert!(io::stdin().read_line(&mut line).unwrap() > 0);
 }
 
+fn run_macos_probe(mode: &str) {
+	assert!(Command::new(env::current_exe().unwrap())
+		.args([mode, "macos"])
+		.status()
+		.unwrap()
+		.success());
+}
+
 fn stalled_reader(backend: Backend) -> Result<()> {
 	let warm = Options::new().backend(backend).open_blocking()?;
-	warm.write_text("warm")?;
+	if backend == Backend::MacOs {
+		run_macos_probe("publish-warm");
+	} else {
+		warm.write_text("warm")?;
+	}
 	assert_eq!(warm.read_text()?.as_deref(), Some("warm"));
 	let cb = Options::new()
 		.backend(backend)
@@ -66,6 +79,11 @@ fn stalled_reader(backend: Backend) -> Result<()> {
 	);
 	write?;
 	assert_eq!(read?.as_deref(), Some("recovered"));
+	if backend == Backend::MacOs {
+		// Verify the native pasteboard was updated while the provider remains
+		// stalled, independent of the publishing process's eager snapshot.
+		run_macos_probe("verify-recovered");
+	}
 	fs::write("release-provider", []).unwrap();
 	wait_for_controller();
 	let start = Instant::now();
@@ -208,6 +226,15 @@ fn main() -> Result<()> {
 			cb.write_text("external provider")?;
 			fs::write("ready", []).unwrap();
 			wait_for_controller();
+			Ok(())
+		}
+		"publish-warm" => Options::new()
+			.backend(backend)
+			.open_blocking()?
+			.write_text("warm"),
+		"verify-recovered" => {
+			let reader = Options::new().backend(backend).open_blocking()?;
+			assert_eq!(reader.read_text()?.as_deref(), Some("recovered"));
 			Ok(())
 		}
 		"stall" => stalled_reader(backend),

@@ -81,8 +81,12 @@ def stall(client, backend, directory):
                                  if (directory / phase).exists()), "read")
                 print(f"45 s watchdog released the external provider during {watchdog}", flush=True)
             if isolated and watchdog == "none":
-                replacement, = client_process.children()
-                assert replacement != original and not original.is_running(), "stalled reader was not reaped"
+                assert not original.is_running(), "stalled reader was not reaped"
+                if backend == "windows":
+                    replacement, = client_process.children()
+                    assert replacement != original
+                else:
+                    assert not client_process.children(), "local read unexpectedly launched a helper"
             assert peer.poll() is None, "provider exited before follow-up write and read"
             peer.kill()
             peer.wait(timeout=5)
@@ -123,8 +127,6 @@ def resources(proc):
 
 def load(client, backend, directory, mode):
     directory.mkdir()
-    if backend == "macos" and mode == "contended":
-        os.environ["CLIPBOARD_RS_MAC_WRITE_PROFILE"] = "1"
     with process([client, mode, backend], directory) as proc:
         wait_marker(proc, directory / "idle", 10)
         pid = psutil.Process(proc.pid)
