@@ -35,7 +35,7 @@ Cargo 用应用目标的 Rust 工具链和常规系统链接器、SDK 构建辅�
 2. 从**同一次应用构建**中 `clipboard-rs` 的 Cargo `OUT_DIR` 复制辅助程序到指定位置。Windows 文件名为 `clipboard-rs-reader.exe`，macOS 文件名为 `clipboard-rs-reader`。分发时保留文件的执行权限，并按应用的签名流程处理辅助程序。
 3. 在应用的实际运行用户和图形会话中测试跨进程粘贴。辅助程序需要在该环境中执行并访问剪贴板。
 
-打包验收覆盖 Windows x64 和 macOS arm64 的默认内嵌与随应用分发模式。macOS 分发用例使用 ad hoc 签名。 [打包验收记录](rfc-0001-acceptance.zh-CN.md#发布前打包验收)
+Rust 1.88.0 打包复验覆盖 Windows x64 和 macOS arm64 的默认内嵌与随应用分发模式，两种模式均通过跨进程读写和辅助进程回收检查。macOS 分发用例使用 ad hoc 签名。 [打包复验记录](rfc-0001-acceptance.zh-CN.md#rust-辅助程序复验)
 
 ## 已知限制
 

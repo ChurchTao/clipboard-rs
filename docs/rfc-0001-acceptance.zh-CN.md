@@ -182,14 +182,14 @@ python tests/release/package_smoke.py
 
 ## Rust 辅助程序复验
 
-Windows 读取辅助程序使用 `clipboard-win` 获取剪贴板锁、序列号及载荷句柄。macOS 使用 `objc2-app-kit` 和 `objc2-foundation` 读取 NSPasteboard 的指定项。构建脚本在 `OUT_DIR` 生成独立的 Cargo 项目，按应用目标编译辅助程序，并复用已下载的 Rust 依赖。默认内嵌及 `CLIPBOARD_RS_READER_PATH` 随应用分发两种入口使用同一个构建产物。
+Windows 读取辅助程序使用 `clipboard-win` 获取剪贴板锁、序列号及载荷句柄。macOS 使用 `objc2-app-kit` 和 `objc2-foundation` 读取 NSPasteboard 的指定项，并将不可变 `NSData` 的字节写入管道。构建脚本在 `OUT_DIR` 生成独立的 Cargo 项目，按应用目标编译辅助程序，并复用已下载的 Rust 依赖。默认内嵌及 `CLIPBOARD_RS_READER_PATH` 随应用分发两种入口使用同一个构建产物。以下结果来自 `d6067b3`。 [原生 CI](https://github.com/ChurchTao/clipboard-rs/actions/runs/47745980200)
 
 同会话恢复沿用原有无响应提供方用例。测试设置 250 ms 读取截止时间，确认旧提供方已进入渲染回调，并在它仍存活时检查旧读进程已经退出、原会话成功写入和读回。macOS 另用独立进程读回系统剪贴板上的新值。
 
 | 后端 | 返回 Timeout（ms） | 同会话写入（ms） | 同会话读回（ms） |
 | --- | ---: | ---: | ---: |
-| [Windows](https://github.com/ChurchTao/clipboard-rs/actions/runs/47744986448/job/146384628372) | 263.414 | 5000.041 | 24.284 |
-| [macOS](https://github.com/ChurchTao/clipboard-rs/actions/runs/47744986448/job/146384628141) | 255.191 | 0.762 | 0.107 |
+| [Windows](https://github.com/ChurchTao/clipboard-rs/actions/runs/47745980200/job/146387763668) | 265.042 | 5001.954 | 23.088 |
+| [macOS](https://github.com/ChurchTao/clipboard-rs/actions/runs/47745980200/job/146387763593) | 265.697 | 10.156 | 0.239 |
 
 两平台均未触发 45 秒看门狗。Windows 覆盖卡死所有者的首次写入仍需约 5 秒，见前文的 `EmptyClipboard` 分段计时。macOS 表内统计原会话读回的时间，独立进程核验系统内容也通过。同轮持续读写和并发用例通过，macOS 并发空读为零。
 
@@ -197,10 +197,10 @@ Windows 读取辅助程序使用 `clipboard-win` 获取剪贴板锁、序列号�
 
 | 后端 | 默认内嵌 | 随应用分发 | Rust 辅助程序大小 |
 | --- | --- | --- | ---: |
-| [Windows x64](https://github.com/ChurchTao/clipboard-rs/actions/runs/47744986448/job/146384628359) | 通过 | 通过 | 171,008 B |
-| [macOS arm64](https://github.com/ChurchTao/clipboard-rs/actions/runs/47744986448/job/146384628403) | 通过 | 通过 | 381,152 B |
+| [Windows x64](https://github.com/ChurchTao/clipboard-rs/actions/runs/47745980200/job/146387763689) | 通过 | 通过 | 173,056 B |
+| [macOS arm64](https://github.com/ChurchTao/clipboard-rs/actions/runs/47745980200/job/146387763832) | 通过 | 通过 | 381,360 B |
 
-Rust 版 Windows EXE 从 C 基线的 119,296 B 增至 171,008 B，macOS 可执行文件从 52,160 B 增至 381,152 B。两种部署方式的读取进程均随会话释放而退出。
+Rust 版 Windows EXE 从 C 基线的 119,296 B 增至 173,056 B，macOS 可执行文件从 52,160 B 增至 381,360 B。
 
 ## 复现
 

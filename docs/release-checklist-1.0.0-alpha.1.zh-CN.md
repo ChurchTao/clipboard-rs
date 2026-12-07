@@ -6,7 +6,7 @@
 
 - [x] 根 crate 版本为 `1.0.0-alpha.1`，最低 Rust 版本为 **1.88.0**。1.88.0 通过 Linux 全特性构建和 iOS arm64 编译。1.87.0 的 X11 对照在 `slice::as_chunks` 处失败。 [最低版本证据](rfc-0001-acceptance.zh-CN.md#最低-rust-版本)
 - [x] Windows、macOS、X11、Wayland 的原生用例和 iOS 模拟器契约均已通过。打包验收基线为 `85d2b24`，12 项 CI 检查通过。 [基线 CI](https://github.com/ChurchTao/clipboard-rs/actions/runs/47740643136)
-- [x] Windows x64 和 macOS arm64 从解包后的 `.crate` 构建独立下游项目。确认默认内嵌和随应用分发的辅助进程均能启动，能跨进程读回文本与 HTML，关闭最后一个会话后子进程退出。 [打包验收记录](rfc-0001-acceptance.zh-CN.md#打包产物的-windows-与-macos-下游验收)
+- [x] Windows x64 和 macOS arm64 用 Rust 1.88.0 从解包后的 `.crate` 构建独立下游项目。确认默认内嵌和随应用分发的 Rust 辅助进程均能启动，能跨进程读回文本与 HTML，关闭最后一个会话后子进程退出。 [打包复验记录](rfc-0001-acceptance.zh-CN.md#rust-辅助程序复验)
 - [x] 迁移文档指向仓库根目录的新 API，旧版入口可从 `v0.3.6` 查阅。发布说明已列明最低 Rust 版本、辅助进程部署方式及已知限制。 [迁移指南](migration-0.3-to-1.0.zh-CN.md) · [发布说明](release-notes-1.0.0-alpha.1.zh-CN.md)
 
 ## 待验收
