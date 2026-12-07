@@ -1,5 +1,5 @@
 // One synchronous payload request at a time in a disposable process.
-use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 
 #[cfg(target_os = "macos")]
 #[path = "macos.rs"]
@@ -25,11 +25,13 @@ impl Request {
 		input.read_exact(&mut header)?;
 		let fields: [[u8; 8]; 4] = header.as_chunks::<8>().0.try_into().unwrap();
 		let [revision, target, limit, len] = fields.map(u64::from_le_bytes);
-		let len = u16::try_from(len).map_err(|_| {
-			io::Error::new(io::ErrorKind::InvalidData, "clipboard format name too long")
-		})?;
-		let mut name = vec![0; usize::from(len)];
-		input.read_exact(&mut name)?;
+		let mut name = Vec::new();
+		if input.take(len).read_to_end(&mut name)? as u64 != len {
+			return Err(io::Error::new(
+				io::ErrorKind::UnexpectedEof,
+				"incomplete clipboard format name",
+			));
+		}
 		Ok(Some(Self {
 			revision,
 			target,

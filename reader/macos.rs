@@ -4,7 +4,7 @@ use crate::{
 };
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::NSPasteboard;
-use objc2_foundation::NSString;
+use objc2_foundation::{NSCopying, NSString};
 use std::{
 	io::{self, Write},
 	os::fd::{AsRawFd, FromRawFd, OwnedFd},
@@ -83,7 +83,9 @@ pub(super) fn read(request: &Request, output: &mut impl Write) -> io::Result<()>
 		if data.len() as u64 > request.limit {
 			return respond(output, TOO_LARGE, 0, &[]);
 		}
-		let bytes = data.to_vec();
-		respond(output, DATA, bytes.len() as u64, &bytes)
+		let data = data.copy();
+		// SAFETY: NSData's copy is immutable. Keep it alive until the pipe write completes.
+		let bytes = unsafe { data.as_bytes_unchecked() };
+		respond(output, DATA, bytes.len() as u64, bytes)
 	})
 }
