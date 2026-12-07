@@ -29,6 +29,9 @@ def unpack_package(revision, project, work, env):
     source = work / "source"
     source.mkdir()
     archive = work / "source.tar"
+    if subprocess.run(["git", "cat-file", "-e", f"{revision}^{{commit}}"], cwd=ROOT,
+                      capture_output=True).returncode:
+        run(["git", "fetch", "--no-tags", "--depth=1", "origin", revision], cwd=ROOT)
     run(["git", "archive", "--format=tar", f"--output={archive}", revision], cwd=ROOT)
     with tarfile.open(archive) as tar:
         tar.extractall(source, filter="data")
