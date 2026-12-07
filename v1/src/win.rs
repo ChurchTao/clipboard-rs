@@ -344,14 +344,45 @@ impl Driver for Windows {
 				});
 			}
 		}
-		let _turn = native_reader::acquire(&BOARD, r)?;
-		let _guard = self.lock(r)?;
+		let trace = std::path::Path::new("followup-write").is_file();
+		let start = Instant::now();
+		let turn = native_reader::acquire(&BOARD, r)?;
+		let queued = start.elapsed();
+		let guard = self.lock(r)?;
+		let opened = start.elapsed();
 		r.check()?;
-		publish(
+		let mut empty = Duration::ZERO;
+		let mut set = Duration::ZERO;
+		let result = publish(
 			&wire,
-			|| raw::empty().map_err(error),
-			|id, bytes| raw::set_without_clear(id, bytes).map_err(error),
-		)
+			|| {
+				let now = Instant::now();
+				let result = raw::empty().map_err(error);
+				empty = now.elapsed();
+				result
+			},
+			|id, bytes| {
+				let now = Instant::now();
+				let result = raw::set_without_clear(id, bytes).map_err(error);
+				set += now.elapsed();
+				result
+			},
+		);
+		let closing = Instant::now();
+		drop(guard);
+		let close = closing.elapsed();
+		drop(turn);
+		if trace {
+			eprintln!(
+				"WIN_WRITE_TIMING {} {} {} {} {}",
+				queued.as_nanos(),
+				(opened - queued).as_nanos(),
+				empty.as_nanos(),
+				set.as_nanos(),
+				close.as_nanos()
+			);
+		}
+		result
 	}
 	fn monitor(&self, publisher: Publisher) -> Result<MonitorGuard> {
 		let (tx, rx) = mpsc::sync_channel(1);

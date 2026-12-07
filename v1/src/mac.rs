@@ -19,6 +19,9 @@ struct Publication {
 // The system may withhold file URLs (e.g. a not-yet-created path) from a
 // different process. Preserve the publishing process's own representation
 // for precisely the generation returned by clearContents.
+static PROFILE: std::sync::LazyLock<bool> =
+	std::sync::LazyLock::new(|| std::env::var_os("CLIPBOARD_RS_MAC_WRITE_PROFILE").is_some());
+
 static BOARD: parking_lot::FairMutex<Option<Publication>> = parking_lot::FairMutex::new(None);
 
 fn access(r: &Request<'_>) -> Result<parking_lot::FairMutexGuard<'static, Option<Publication>>> {
@@ -108,8 +111,14 @@ impl Driver for Mac {
 					// Foreign renderers may stall. Keep the host free to replace their data.
 					drop(guard);
 				}
-				self.reader
-					.read(revision, index as u64, &target.name, limit, r)
+				let started = Instant::now();
+				let value = self
+					.reader
+					.read(revision, index as u64, &target.name, limit, r);
+				if *PROFILE && started.elapsed() > Duration::from_millis(2) {
+					eprintln!("MAC_SLOW_READ {}", started.elapsed().as_nanos());
+				}
+				value
 			};
 			if !matches!(result, Err(ClipboardError::Changed(_))) {
 				return result;
@@ -149,7 +158,9 @@ impl Driver for Mac {
 				objects.push(ProtocolObject::from_retained(item));
 			}
 			let objects = NSArray::from_retained_slice(&objects);
+			let started = Instant::now();
 			let mut guard = access(r)?;
+			let acquired = Instant::now();
 			*guard = None;
 			let revision = self.board.clearContents() as u64;
 			if !objects.is_empty() && !self.board.writeObjects(&objects) {
@@ -163,6 +174,14 @@ impl Driver for Mac {
 					revision,
 					file_urls: urls,
 				});
+			}
+			drop(guard);
+			if *PROFILE {
+				eprintln!(
+					"MAC_WRITE_TIMING {} {}",
+					(acquired - started).as_nanos(),
+					acquired.elapsed().as_nanos()
+				);
 			}
 			Ok(())
 		})

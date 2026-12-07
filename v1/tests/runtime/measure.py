@@ -123,6 +123,8 @@ def resources(proc):
 
 def load(client, backend, directory, mode):
     directory.mkdir()
+    if backend == "macos" and mode == "contended":
+        os.environ["CLIPBOARD_RS_MAC_WRITE_PROFILE"] = "1"
     with process([client, mode, backend], directory) as proc:
         wait_marker(proc, directory / "idle", 10)
         pid = psutil.Process(proc.pid)
