@@ -51,9 +51,6 @@ objc2-ui-kit = { version = "0.3", default-features = false, features = ["std","U
 name = "runtime_acceptance"
 path = "tests/runtime/client.rs"
 
-[build-dependencies]
-cc = "1"
-
 [target.'cfg(any(windows,target_os = "macos"))'.dependencies]
 tempfile = "3"
 parking_lot = "0.12"

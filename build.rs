@@ -1,39 +1,54 @@
-use std::{env, path::PathBuf, process::Command};
+use std::{env, fs, path::PathBuf, process::Command};
 
-fn main() {
-	println!("cargo:rerun-if-changed=native/reader.c");
+fn main() -> std::io::Result<()> {
+	println!("cargo:rerun-if-changed=reader");
 	println!("cargo:rerun-if-env-changed=CLIPBOARD_RS_READER_PATH");
 	let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
 	if os != "macos" && os != "windows" {
-		return;
+		return Ok(());
 	}
+
+	let target = env::var("TARGET").unwrap();
 	let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-	let source = "reader.c";
-	std::fs::copy("native/reader.c", out.join(source)).unwrap();
-	let exe = out.join("clipboard-rs-reader");
-	let compiler = cc::Build::new().cargo_metadata(false).get_compiler();
-	let mut cmd: Command = compiler.to_command();
-	cmd.current_dir(&out);
-	if compiler.is_like_msvc() {
-		cmd.args(["/nologo", "/O2", "/MT"])
-			.arg(source)
-			.arg("/Fe:clipboard-rs-reader.exe")
-			.args(["/link", "user32.lib"]);
-	} else if os == "macos" {
-		cmd.args(["-O2", "-x", "objective-c", "-fobjc-arc"])
-			.arg(source)
-			.args(["-framework", "AppKit", "-o"])
-			.arg(exe);
-	} else {
-		cmd.arg("-O2")
-			.arg(source)
-			.args(["-luser32", "-o"])
-			.arg(exe.with_extension("exe"));
+	let project = out.join("reader-project");
+	let build_dir = out.join("reader-build");
+	fs::create_dir_all(&project)?;
+	// Cargo excludes nested packages from .crate files. Ship the manifest as
+	// a template and assemble the helper project entirely inside OUT_DIR.
+	for file in ["main.rs", "macos.rs", "windows.rs", "protocol.rs"] {
+		fs::copy(PathBuf::from("reader").join(file), project.join(file))?;
 	}
-	assert!(
-		cmd.status()
-			.expect("compile clipboard read helper")
-			.success(),
-		"clipboard read helper build failed"
-	);
+	fs::copy("reader/manifest.toml", project.join("Cargo.toml"))?;
+
+	let mut cargo = Command::new(env::var_os("CARGO").unwrap());
+	cargo
+		.current_dir(&project)
+		.args(["build", "--offline", "--release", "--target", &target])
+		.arg("--target-dir")
+		.arg(&build_dir)
+		.env("CARGO_BUILD_BUILD_DIR", &build_dir);
+	if let Some(linker) = env::var_os("RUSTC_LINKER") {
+		let target_key = target.to_ascii_uppercase().replace('-', "_");
+		cargo.env(format!("CARGO_TARGET_{target_key}_LINKER"), linker);
+	}
+	// Keep nested Cargo's stdout off the parent build-script directive stream.
+	let built = cargo.output()?;
+	if !built.status.success() {
+		return Err(std::io::Error::other(format!(
+			"building the Rust clipboard reader failed:\n{}\n{}",
+			String::from_utf8_lossy(&built.stdout),
+			String::from_utf8_lossy(&built.stderr)
+		)));
+	}
+
+	let name = if os == "windows" {
+		"clipboard-rs-reader.exe"
+	} else {
+		"clipboard-rs-reader"
+	};
+	fs::copy(
+		build_dir.join(&target).join("release").join(name),
+		out.join(name),
+	)?;
+	Ok(())
 }

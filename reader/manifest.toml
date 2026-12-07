@@ -1,0 +1,29 @@
+[package]
+name = "clipboard-rs-reader"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.88"
+publish = false
+
+[workspace]
+resolver = "3"
+
+[[bin]]
+name = "clipboard-rs-reader"
+path = "main.rs"
+
+[profile.release]
+strip = "symbols"
+panic = "abort"
+
+[target.'cfg(windows)'.dependencies]
+clipboard-win = "5.4"
+windows-sys = { version = "0.61", features = [
+    "Win32_System_Memory", "Win32_System_Threading",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString", "NSData"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard", "NSPasteboardItem"] }

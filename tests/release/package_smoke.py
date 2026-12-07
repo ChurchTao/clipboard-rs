@@ -103,7 +103,7 @@ def main():
         extracted = work / archive.stem
         with tarfile.open(archive, "r:gz") as tar:
             tar.extractall(work, filter="data")
-        for name in ("Cargo.toml", "build.rs", "native/reader.c", "README.md",
+        for name in ("Cargo.toml", "build.rs", "reader/manifest.toml", "reader/main.rs", "README.md",
                      "docs/migration-0.3-to-1.0.zh-CN.md"):
             assert (extracted / name).is_file(), f"not packaged: {name}"
 

@@ -2,6 +2,9 @@
 //! child per application. Session workers and native write handles stay in the
 //! host. EOF or parent exit also terminates the child.
 use crate::*;
+
+#[path = "../reader/protocol.rs"]
+mod protocol;
 use parking_lot::{FairMutex, FairMutexGuard, Mutex};
 use std::{
 	fs,
@@ -120,18 +123,18 @@ fn exchange(
 	let status = u64::from_le_bytes(header[..8].try_into().unwrap());
 	let n = u64::from_le_bytes(header[8..].try_into().unwrap());
 	Ok(match status {
-		0 if n <= job.limit as u64 => {
+		protocol::DATA if n <= job.limit as u64 => {
 			let mut data = vec![0; n as usize];
 			output.read_exact(&mut data)?;
 			Ok(Some(data))
 		}
-		1 => Ok(None),
-		2 => Err(ClipboardError::Changed("clipboard revision changed".into())),
-		3 => Err(too_large()),
-		4 => Err(ClipboardError::InvalidData(
+		protocol::MISSING => Ok(None),
+		protocol::CHANGED => Err(ClipboardError::Changed("clipboard revision changed".into())),
+		protocol::TOO_LARGE => Err(too_large()),
+		protocol::INVALID => Err(ClipboardError::InvalidData(
 			"invalid clipboard memory handle".into(),
 		)),
-		5 => Err(ClipboardError::Backend(context(
+		protocol::NATIVE_ERROR => Err(ClipboardError::Backend(context(
 			io::Error::from_raw_os_error(n as i32),
 		))),
 		_ => {
