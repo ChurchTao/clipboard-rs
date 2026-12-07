@@ -1,223 +1,51 @@
-# clipboard-rs
+# clipboard-rs 1.0 alpha
 
-[![Latest version](https://img.shields.io/crates/v/clipboard-rs?color=mediumvioletred)](https://crates.io/crates/clipboard-rs)
-[![Documentation](https://docs.rs/clipboard-rs/badge.svg)](https://docs.rs/clipboard-rs)
-![GitHub Actions Workflow Status](https://img.shields.io/github/actions/workflow/status/ChurchTao/clipboard-rs/test.yml)
-![MSRV](https://img.shields.io/badge/rustc-1.67+-blue.svg)
-![GitHub License](https://img.shields.io/github/license/ChurchTao/clipboard-rs)
+[简体中文](README_ZH.md) · [Changelog](CHANGELOG.md) · [0.3.6 source and documentation](https://github.com/ChurchTao/clipboard-rs/tree/v0.3.6)
 
-clipboard-rs is a cross-platform library written in Rust for getting and setting the system-level clipboard content. It supports Linux, Windows, and MacOS.
-
-[简体中文](README_ZH.md)
-
-## Function Support
-
-- Plain text
-- Html
-- Rich text
-- Image (In `PNG` format)
-- File (In `file-uri-list` format)
-- Any type (by specifying the type identifier) can be obtained through the `available_formats` method
-
-### Platform Support Type Comparison Table
-
-| Type          | Windows              | macOS               | Linux(X11) | iOS(Beta) | Android(WIP) |
-| ------------- | -------------------- | ------------------- | ---------- | --------- | ------------ |
-| Plain Text    | ✅                   | ✅                  | ✅         | ✅        | 🚧           |
-| HTML          | ✅                   | ✅                  | ✅         | ✅        | 🚧           |
-| RTF           | ✅                   | ✅                  | ✅         | ✅        | 🚧           |
-| Image         | PNG(preferred)/DIBV5 | PNG(preferred)/TIFF | PNG        | PNG       | 🚧           |
-| File List     | ✅                   | ✅                  | ✅         | ❌        | 🚧           |
-| Custom Type   | ✅                   | ✅                  | ✅         | ✅        | 🚧           |
-| Watch Changes | ✅                   | ✅                  | ✅         | ✅        | 🚧           |
-
-## Development Plan
-
-- [x] MacOS Support
-- [x] Linux Support (x11)
-- [x] Windows Support
-- [x] iOS Support (Beta)
-- [ ] Android Support (🚧)
-
-## Usage
-
-Add the following content to your `Cargo.toml`:
+`clipboard-rs` provides blocking and async access to the system clipboard on Windows, macOS, X11, Wayland, and iOS. The 1.0 alpha implements the [session API in RFC 0001](docs/rfcs/0001-clipboard-api.zh-CN.md). To try it with a local checkout alongside your application, depend on the repository root.
 
 ```toml
 [dependencies]
-clipboard-rs = "0.3.6"
+clipboard-rs = { path = "../clipboard-rs" }
 ```
 
-## [CHANGELOG](CHANGELOG.md)
-
-## Examples
-
-### All Usage Examples
-
-[Examples](examples)
-
-### Simple Read and Write
+## Read and write an item
 
 ```rust
-use clipboard_rs::{Clipboard, ClipboardContext, ContentFormat};
+use clipboard_rs::{blocking::Clipboard, Format, Item, Result, Value};
 
-fn main() {
-	let ctx = ClipboardContext::new().unwrap();
-	let types = ctx.available_formats().unwrap();
-	println!("{:?}", types);
-
-	let has_rtf = ctx.has(ContentFormat::Rtf);
-	println!("has_rtf={}", has_rtf);
-
-	let rtf = ctx.get_rich_text().unwrap_or("".to_string());
-
-	println!("rtf={}", rtf);
-
-	let has_html = ctx.has(ContentFormat::Html);
-	println!("has_html={}", has_html);
-
-	let html = ctx.get_html().unwrap_or("".to_string());
-
-	println!("html={}", html);
-
-	let content = ctx.get_text().unwrap_or("".to_string());
-
-	println!("txt={}", content);
-}
-
-```
-
-### Reading Images
-
-```rust
-use clipboard_rs::{common::RustImage, Clipboard, ClipboardContext};
-
-const TMP_PATH: &str = "/tmp/";
-
-fn main() {
-	let ctx = ClipboardContext::new().unwrap();
-	let types = ctx.available_formats().unwrap();
-	println!("{:?}", types);
-
-	let img = ctx.get_image();
-
-	match img {
-		Ok(img) => {
-			img.save_to_path(format!("{}test.png", TMP_PATH).as_str())
-				.unwrap();
-
-			let resize_img = img.thumbnail(300, 300).unwrap();
-
-			resize_img
-				.save_to_path(format!("{}test_thumbnail.png", TMP_PATH).as_str())
-				.unwrap();
-		}
-		Err(err) => {
-			println!("err={}", err);
-		}
-	}
-}
-
-```
-
-### Reading Any Format
-
-```rust
-use clipboard_rs::{Clipboard, ClipboardContext};
-
-fn main() {
-    let ctx = ClipboardContext::new().unwrap();
-    let types = ctx.available_formats().unwrap();
-    println!("{:?}", types);
-
-    let buffer = ctx.get_buffer("public.html").unwrap();
-
-    let string = String::from_utf8(buffer).unwrap();
-
-    println!("{}", string);
-}
-
-```
-
-### Listening to Clipboard Changes
-
-```rust
-use clipboard_rs::{
-	Clipboard, ClipboardContext, ClipboardHandler, ClipboardWatcher, ClipboardWatcherContext,
-};
-use std::{thread, time::Duration};
-
-struct Manager {
-	ctx: ClipboardContext,
-}
-
-impl Manager {
-	pub fn new() -> Self {
-		let ctx = ClipboardContext::new().unwrap();
-		Manager { ctx }
-	}
-}
-
-impl ClipboardHandler for Manager {
-	fn on_clipboard_change(&mut self) {
-		println!(
-			"on_clipboard_change, txt = {}",
-			self.ctx.get_text().unwrap()
-		);
-	}
-}
-
-fn main() {
-	let manager = Manager::new();
-
-	let mut watcher = ClipboardWatcherContext::new().unwrap();
-
-	let watcher_shutdown = watcher.add_handler(manager).get_shutdown_channel();
-
-	thread::spawn(move || {
-		thread::sleep(Duration::from_secs(5));
-		println!("stop watch!");
-		watcher_shutdown.stop();
-	});
-
-	println!("start watch!");
-	watcher.start_watch();
-}
-
-
-```
-
-## X11 - Clipboard Read Timeout
-
-By default, in X11 clipboard-rs implements a read timeout of 500 ms. You can override or disable this timeout by creating **ClipboardContext** using `new_with_options`:
-
-```rust
-#[cfg(unix)]
-fn setup_clipboard() -> ClipboardContext {
-	ClipboardContext::new_with_options(ClipboardContextX11Options { read_timeout: None }).unwrap()
-}
-
-#[cfg(not(unix))]
-fn setup_clipboard(ctx: &mut ClipboardContext) -> ClipboardContext{
-	ClipboardContext::new().unwrap()
+fn copy_and_read(clipboard: &Clipboard) -> Result<Option<Value>> {
+    clipboard.write(Item::new().text("Rust").html_fragment("<b>Rust</b>"))?;
+    clipboard.read_preferred(&[Format::HtmlFragment, Format::Text])
 }
 ```
 
-## Contributing
+An item can carry text, an HTML fragment, RTF, PNG, files, and platform-native bytes. `inspect()` lists items and their formats. `read_item()` reads a specific item. `read_preferred()` selects the first matching item and tries formats in the caller's order. Enable the `image` feature for straight-alpha RGBA8 conversion. Existing PNG bytes can be read without conversion.
 
-You are welcome to submit PRs and issues and contribute your code or ideas to the project. Due to my limited level, the library may also have bugs. You are welcome to point them out and I will modify them as soon as possible.
+Async callers use `clipboard_rs::Clipboard` and await the same I/O methods. Blocking subscriptions implement `Iterator`, and async subscriptions implement `Stream`. Call `subscription.cancel_handle().cancel()` to wake and end that subscription.
 
-## Thanks
+## Platform behavior
 
-- API design is inspired by [electron](https://www.electronjs.org/zh/docs/latest/api/clipboard)
-- Linux part of the project code is referenced from [x11-clipboard](https://github.com/quininer/x11-clipboard/tree/master)
+| Backend | Contents and ownership | Change notifications |
+| --- | --- | --- |
+| Windows | Single item, held by the system after publication | Native messages |
+| macOS | Ordered items and formats on NSPasteboard | Polls the pasteboard change count |
+| X11 | The session serves data for its selection while it owns it | XFixes events where available |
+| Wayland | The session serves data for its seat and selection | Data-control events |
+| iOS | Ordered UIPasteboard items, with async I/O available on the main thread | Polls the change count in the foreground |
 
-## Contract
+Keep the publishing session alive on X11 and Wayland so other processes can paste. Linux builds enable both backends by default. iOS may prompt for permission when reading content copied by another application.
 
-if you have any questions, you can contact me by email: `swkzymlyy@gmail.com`
+Windows and macOS use a helper process for reads that can stall on another application. Cargo builds the Rust helper with the application target and its normal system linker and SDK. Applications can ship a signed helper using the build-time `CLIPBOARD_RS_READER_PATH` setting. [Helper deployment details](README_ZH.md#windows-与-macos-的原生读取)
 
-Chinese users can also contact me by wechatNo: `uniq_idx_church_lynn`
+## Verify and migrate
 
-## License
+The minimum supported Rust version for 1.0 is 1.88.0.
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+Run `cargo test --lib` from the repository root. The desktop integration and runtime tests replace the system clipboard and run on dedicated environments in CI. [Platform test commands](README_ZH.md#验证)
+
+- [Migration guide from 0.3.x](docs/migration-0.3-to-1.0.zh-CN.md)
+- [RFC acceptance record](docs/rfc-0001-acceptance.zh-CN.md)
+- [iPhone cross-app paste permission test](docs/ios-device-paste-permission.zh-CN.md)
+
+Licensed under the [MIT License](LICENSE).
