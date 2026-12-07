@@ -83,7 +83,7 @@ def inspect_link_map(helper, work, host, env):
     run(["cargo", "rustc", "--offline", "--release", "--target", host, "--target-dir", str(target),
          "--", "-C", f"link-arg=-Wl,-map,{link_map}"], cwd=project, env=env)
     relinked = target / host / "release" / helper.name
-    data = link_map.read_text()
+    data = link_map.read_text(encoding="utf-8", errors="replace")
     objects = data.split("# Object files:\n", 1)[1].split("# Sections:", 1)[0]
     labels = {}
     for number, name in re.findall(r"^\[\s*(\d+)\]\s+(.*)$", objects, re.M):
