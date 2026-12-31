@@ -81,6 +81,12 @@ mod linux_clipboard {
 			}
 			Ok(Self::X11(super::x11::ClipboardContext::new()?))
 		}
+
+		/// Creates an X11 clipboard with the specified read timeout.
+		/// This skips Wayland detection. Use [`Self::new`] for automatic backend selection.
+		pub fn new_with_options(options: super::ClipboardContextX11Options) -> Result<Self> {
+			super::x11::ClipboardContext::new_with_options(options).map(Self::X11)
+		}
 	}
 
 	macro_rules! dispatch {

@@ -182,17 +182,17 @@ fn main() {
 
 ## X11 - 读取超时设定
 
-默认读取超时时间为 500ms，但是遇到大图片，等数据流比较大的东西时，有可能就读取中断失败了。你可以通过 **ClipboardContext** `new_with_options` 重设超时时间:
+X11 默认读取超时为 500 毫秒。在 Linux 上，`new_with_options` 会直接使用 X11，即使 Wayland 可用。传入 `Some(Duration::from_secs(5))` 可将超时延长至 5 秒，传入 `None` 可禁用超时。如需自动选择后端，请使用 `new()`。
 
 ```rust
-#[cfg(unix)]
-fn setup_clipboard() -> ClipboardContext {
-	ClipboardContext::new_with_options(ClipboardContextX11Options { read_timeout: None }).unwrap()
-}
+#[cfg(target_os = "linux")]
+fn setup_clipboard() -> clipboard_rs::Result<clipboard_rs::ClipboardContext> {
+    use clipboard_rs::{ClipboardContext, ClipboardContextX11Options};
+    use std::time::Duration;
 
-#[cfg(not(unix))]
-fn setup_clipboard(ctx: &mut ClipboardContext) -> ClipboardContext{
-	ClipboardContext::new().unwrap()
+    ClipboardContext::new_with_options(ClipboardContextX11Options {
+        read_timeout: Some(Duration::from_secs(5)),
+    })
 }
 ```
 
