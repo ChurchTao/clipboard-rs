@@ -189,17 +189,17 @@ fn main() {
 
 ## X11 - Clipboard Read Timeout
 
-By default, in X11 clipboard-rs implements a read timeout of 500 ms. You can override or disable this timeout by creating **ClipboardContext** using `new_with_options`:
+X11 reads time out after 500 ms by default. On Linux, `new_with_options` explicitly selects X11, even when Wayland is available. Use `Some(Duration::from_secs(5))` for a five-second timeout or `None` to disable it. Use `new()` for automatic backend selection.
 
 ```rust
-#[cfg(unix)]
-fn setup_clipboard() -> ClipboardContext {
-	ClipboardContext::new_with_options(ClipboardContextX11Options { read_timeout: None }).unwrap()
-}
+#[cfg(target_os = "linux")]
+fn setup_clipboard() -> clipboard_rs::Result<clipboard_rs::ClipboardContext> {
+    use clipboard_rs::{ClipboardContext, ClipboardContextX11Options};
+    use std::time::Duration;
 
-#[cfg(not(unix))]
-fn setup_clipboard(ctx: &mut ClipboardContext) -> ClipboardContext{
-	ClipboardContext::new().unwrap()
+    ClipboardContext::new_with_options(ClipboardContextX11Options {
+        read_timeout: Some(Duration::from_secs(5)),
+    })
 }
 ```
 

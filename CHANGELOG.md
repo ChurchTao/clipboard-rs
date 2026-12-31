@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Restore `ClipboardContext::new_with_options` for configurable X11 read timeouts on Linux. [#95](https://github.com/ChurchTao/clipboard-rs/issues/95)
+
 ## v0.3.6 (2026-12-06) [released]
 
 - Update the Windows backend to depend on `windows` 0.62. [#88](https://github.com/ChurchTao/clipboard-rs/pull/88)
