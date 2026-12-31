@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.3.7 (2026-12-31) [released]
 
 - Restore `ClipboardContext::new_with_options` for configurable X11 read timeouts on Linux. [#95](https://github.com/ChurchTao/clipboard-rs/issues/95)
 
